@@ -7,7 +7,6 @@
 
 using System;
 using System.Threading.Tasks;
-using MediatR;
 using Player.Vm.Api.Data;
 
 namespace Player.Vm.Api.Tests.Support;
@@ -21,7 +20,7 @@ namespace Player.Vm.Api.Tests.Support;
 /// PostgreSQL exercises production's actual database, including the <c>if (Database.IsNpgsql())</c>
 /// branch of <c>VmContext.OnModelCreating</c> (snake_case naming and <c>uuid_generate_v4()</c> defaults)
 /// and the real migration history. A usable Docker daemon is therefore required by every test that takes
-/// a database. The mechanics are the shared <see cref="PostgresTestDatabase{TContext}"/>.
+/// a database. The mechanics are the package's <see cref="PostgresTestDatabase{TContext}"/>.
 /// </para>
 /// <para>
 /// The usage log lives in a second database because production puts it there: <c>VmLoggingContext</c> is
@@ -86,7 +85,7 @@ internal sealed class VmTestDatabaseSession(
     ITestDatabaseSession<VmLoggingContext> logging)
     : ITestDatabaseSession<VmContext>, ITestDatabaseSession<VmLoggingContext>
 {
-    public IMediator Mediator => main.Mediator;
+    public IServiceProvider Services => main.Services;
 
     public string DatabaseName => main.DatabaseName;
 
@@ -96,7 +95,7 @@ internal sealed class VmTestDatabaseSession(
 
     public VmContext CreateContext(IServiceProvider services) => main.CreateContext(services);
 
-    IMediator ITestDatabaseSession<VmLoggingContext>.Mediator => logging.Mediator;
+    IServiceProvider ITestDatabaseSession<VmLoggingContext>.Services => logging.Services;
 
     string ITestDatabaseSession<VmLoggingContext>.DatabaseName => logging.DatabaseName;
 
