@@ -545,16 +545,18 @@ and names the request it could not route.
 Both registrations are `AddTestDatabase`, given `() => HasStarted ? null : _hostSession` (cast to
 `ITestDatabaseSession<VmLoggingContext>` for the usage log). `Program.Main` matches neither convention `HostFactoryResolver` looks
 for, so `WebApplicationFactory` invokes `Main` on a background thread, and `Main` calls `InitializeDatabase`,
-which resolves both contexts with no request in flight and migrates them. So the host gets a pair of
+which resolves `VmContext` with no request in flight and migrates it, and the usage log's
+`VmLoggingContext` too where usage logging is on (`VmUsageLoggingEnabledFactory`). So the host gets a pair of
 throwaway databases cloned from the templates (the migration is then a no-op), and a resolution outside a
 request reaches them until `CreateHost` returns; after that it throws. `HttpHarnessTests` asserts that a
 request never lands there, that a request with no session header is refused, and that a context resolved
 outside a request after startup throws.
 
 Hub invocations reach the calling test's database too, over WebSockets. `HubConnectionTests` connects
-through `Factory.Server.CreateWebSocketClient()` with the actor's identity and the test's `X-Test-Session`
-header on the upgrade request (`SkipNegotiation`, the standard's recipe, CONVENTIONS.md section 1), and
-every invocation on that connection runs inside that request, so `TestSessions` finds the header and
+through the package's `HubConnectionFor`, a WebSocket over `Factory.Server.CreateWebSocketClient()` with
+negotiation skipped, carrying the actor's identity and the test's `X-Test-Session` header on the upgrade
+request, and teardown disposes the connection. Every invocation on that connection runs inside that
+request, so `TestSessions` finds the header and
 `PlayerService` answers for the connected actor. Under long polling each invocation would arrive in a poll
 request carrying no session header. The hub methods' own behaviour is still tested by direct invocation
 (`VmHubGroupTests`, `VmHubPresenceTests`), over the test's own context.
@@ -659,10 +661,10 @@ player.api, route by route.
   `RefusesUnmatched()`: a request nothing arranged **throws**, because a 404 would be swallowed by the error
   handling several of these tests are about. It replaced vm.api's own `RoutedHttpHandler`.
 - The hub tests use the shared `HubHarness` (`JoinedGroups`, `LeftGroups`, a connection id of the test's
-  choosing). `Support/RecordingHubHarness.cs` remains for `VmHubPresenceTests` alone: it keeps one ordered
-  log of every send with the list of groups it was addressed to, because the presence tests assert the
-  first and last `ActiveVirtualMachine` across groups and whether one send named several groups, which the
-  shared per-group proxies and `Sent<T>` do not express.
+  choosing). `Support/RecordingHubHarness.cs`, for `VmHubPresenceTests` alone, sends that harness's group
+  sends to a `HubRecorder<VmHub>` of the test's own, whose `Calls` keep one ordered entry per send naming
+  every group in it: the presence tests assert the first and last `ActiveVirtualMachine` across groups and
+  whether one send named several groups, which the per-group proxies and `Sent<T>` do not express.
 - What something outside a hub (an entity-event handler, a task poller) sends through an
   `IHubContext<THub>` is recorded by a shared `HubRecorder<THub>` the test constructs and hands it: `Calls`,
   every send in order (asserted empty for "nothing was sent at all"), `CallsOf(method)` (counted for

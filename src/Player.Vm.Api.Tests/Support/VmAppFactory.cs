@@ -61,8 +61,11 @@ namespace Player.Vm.Api.Tests.Support;
 /// Removed: every <c>IHostedService</c>, each driven directly by its own test. Replaced: token validation
 /// (<see cref="TestAuthHandler"/>), <c>IHttpClientFactory</c> (<c>OutboundHttp</c>), and the
 /// <see cref="VmContext"/> and <see cref="VmLoggingContext"/> registrations, so each request reaches the
-/// databases of the test that sent it. The first two, and the host's log lines going to the output of
-/// the test whose request wrote them, come from <see cref="CrucibleApiFactory{TEntryPoint}"/>.
+/// databases of the test that sent it. Token validation and the context registrations are this
+/// factory's own calls (<c>AddTestAuthentication</c>, <c>AddTestDatabase</c>). The base,
+/// <see cref="CrucibleApiFactory{TEntryPoint}"/>, removes the hosted services, replaces
+/// <c>IHttpClientFactory</c>, and sends the host's log lines to the output of the test whose request
+/// wrote them.
 /// </para>
 /// <para>
 /// A substitute is safe here because one class's tests run one after another, so no other class's
@@ -215,12 +218,14 @@ public class VmAppFactory(DatabaseFixture database, IMessageSink diagnostics)
     /// sent the request (<c>AddTestDatabase</c>).
     /// </summary>
     /// <remarks>
-    /// <c>InitializeDatabase</c> resolves both contexts at startup, outside any request, so until the host
-    /// has started such a resolution gets the host's own databases; afterwards it throws, which
-    /// <c>HttpHarnessTests</c> asserts. A hub invocation over a live connection is outside a request too,
-    /// so a hub method that touched the database would throw; <c>HubConnectionTests</c> drives only
-    /// <c>ProgressHub</c>, which touches none. The request scope is the context's <c>ServiceProvider</c>, as
-    /// in production, so entity events reach the real handlers.
+    /// <c>InitializeDatabase</c> resolves <see cref="VmContext"/> at startup, outside any request, and
+    /// <see cref="VmLoggingContext"/> too where usage logging is on (<see cref="VmUsageLoggingEnabledFactory"/>).
+    /// Until the host has started such a resolution gets the host's own databases; afterwards it throws,
+    /// which <c>HttpHarnessTests</c> asserts. A hub invocation over a WebSocket runs inside the upgrade
+    /// request, which carries the test's session header, so a hub method reaches the calling test's
+    /// database (<c>HubConnectionTests</c> invokes <c>JoinVm</c> that way); under long polling it would
+    /// have no request and throw. The request scope is the context's <c>ServiceProvider</c>, as in
+    /// production, so entity events reach the real handlers.
     /// </remarks>
     private void ReplaceContextRegistrations(IServiceCollection services)
     {

@@ -245,19 +245,14 @@ public sealed class FakeProxmoxCluster
     /// <summary>The <c>{"data": ...}</c> envelope every Proxmox response arrives in.</summary>
     public static string Data(string json) => $"{{\"data\":{json}}}";
 
-    private IHttpClientFactory Factory()
-    {
-        var factory = Substitute.For<IHttpClientFactory>();
-
-        // A fresh client per call over the one handler, deliberately not matched on the client name:
-        // ProxmoxIsoStorageService's upload path sets Timeout on what it is handed, which throws on a
-        // client that has already sent a request, so a cached instance would fail every upload but the
-        // first. disposeHandler: false keeps Sent readable after the client is disposed.
-        factory.CreateClient(Arg.Any<string>())
-            .Returns(_ => new HttpClient(Http, disposeHandler: false));
-
-        return factory;
-    }
+    /// <remarks>
+    /// A fresh client per call over the one handler, whatever the client name, as
+    /// <see cref="StubHttpClientFactory"/> hands them out: ProxmoxIsoStorageService's upload path sets
+    /// Timeout on what it is handed, which throws on a client that has already sent a request, so a cached
+    /// instance would fail every upload but the first. The handler outlives each client, so Sent stays
+    /// readable after the client is disposed.
+    /// </remarks>
+    private IHttpClientFactory Factory() => new StubHttpClientFactory(Http);
 
     private static string Escape(string value) =>
         value?.Replace("\\", "\\\\").Replace("\"", "\\\"");

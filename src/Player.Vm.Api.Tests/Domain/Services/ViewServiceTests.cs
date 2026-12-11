@@ -47,8 +47,7 @@ public class ViewServiceTests
 
     public ViewServiceTests()
     {
-        var factory = Substitute.For<IHttpClientFactory>();
-        factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_http, disposeHandler: false));
+        var factory = new StubHttpClientFactory(_http);
 
         _service = new ViewService(
             factory,
