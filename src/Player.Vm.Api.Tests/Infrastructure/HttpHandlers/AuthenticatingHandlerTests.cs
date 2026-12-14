@@ -212,7 +212,7 @@ public class AuthenticatingHandlerTests
 
     /// <summary>A request whose transport fails is sent once, and the handler returns no response.</summary>
     [Fact]
-    public async Task SendAsync_WhenTheTransportFails_LosesTheFailure()
+    public async Task SendAsync_WhenTheTransportFails_ReturnsNoResponse()
     {
         Issues(await Token("token-1"));
         _http.Throws(Path);
