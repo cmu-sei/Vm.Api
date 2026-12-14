@@ -4,7 +4,7 @@ because the suite is deliberately being grown in stages - what it does not cover
 
 # Testing
 
-The suite contains 2,117 tests in 61 classes. All of them run today; nothing is skipped.
+The suite runs 2,348 tests (each theory case counted). All of them run today; nothing is skipped.
 
 It is built on xUnit v3, NSubstitute and Testcontainers, and needs nothing from the environment except
 Docker: no vCenter, no Proxmox cluster and no player.api. Docker pulls the `postgres:16-alpine` image the
@@ -488,7 +488,8 @@ shape of it is:
 - **Removed**: every `IHostedService` (by the base). The background pollers would otherwise start dialing a vCenter
   that is not there, on their own schedule, in the middle of unrelated tests.
 - **Logs**: the host's log lines go to the output of the test whose request wrote them (the base's
-  per-test log routing); a line no test owns, such as host startup, goes to the run's diagnostics.
+  per-test log routing); a line no test owns, such as host startup, goes to the run's diagnostic
+  messages, which a run shows with `--xunit-diagnostics on`.
 - **Real**: everything else, including `PlayerService` (every authorization and visibility decision),
   `VmService.CanAccessVm`, the handlers' own permission gates and the SignalR hub contexts
   (`HubConnectionTests` connects real clients to them).

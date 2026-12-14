@@ -192,15 +192,7 @@ public class AuthenticatingHandlerTests
         Assert.Empty(_http.Sent);
     }
 
-    /// <summary>
-    /// A request cancelled at its first retry is sent once, and the handler then returns no response at
-    /// all rather than the cancellation.
-    /// </summary>
-    /// <remarks>
-    /// A defect, pinned as it stands. The retry's send throws, as a real transport does on a cancelled
-    /// token, and <c>ExecuteAndCaptureAsync</c> captures the exception instead of letting it through:
-    /// <c>result.Result</c> and <c>FinalHandledResult</c> are both null, and null is what is returned.
-    /// </remarks>
+    /// <summary>A request cancelled at its first retry is sent once, and the handler returns no response.</summary>
     [Fact]
     public async Task SendAsync_WhenCancelledAtTheFirstRetry_ReturnsNoResponse()
     {
@@ -218,15 +210,7 @@ public class AuthenticatingHandlerTests
         Assert.Single(_http.Sent);
     }
 
-    /// <summary>
-    /// A transport failure (a refused connection, a name that does not resolve) is sent once and then lost:
-    /// the handler returns no response rather than the failure.
-    /// </summary>
-    /// <remarks>
-    /// The same defect: <c>ExecuteAndCaptureAsync</c> captures the <see cref="HttpRequestException"/> and
-    /// the handler returns null, so an <see cref="HttpClient"/> caller sees its own "did not return a
-    /// response message" error instead of the failure.
-    /// </remarks>
+    /// <summary>A request whose transport fails is sent once, and the handler returns no response.</summary>
     [Fact]
     public async Task SendAsync_WhenTheTransportFails_LosesTheFailure()
     {
