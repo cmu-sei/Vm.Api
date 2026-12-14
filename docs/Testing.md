@@ -359,7 +359,8 @@ NuGet restore warnings as warnings) and `xunit.runner.json`. The test packages (
 `NSubstitute` and the harness package `Crucible.Common.Testing`) live in `Directory.Packages.props`.
 `Microsoft.AspNetCore.Mvc.Testing`, `Microsoft.AspNetCore.SignalR.Client` and `Testcontainers.PostgreSql`
 are not referenced here: they come through `Crucible.Common.Testing`, at the versions its release was
-built and tested with. The suite runs on
+built and tested with, which can be a later 10.0 patch than the API's own ASP.NET Core packages. A new
+ASP.NET Core major version arrives with a new release of the package. The suite runs on
 Microsoft.Testing.Platform: `global.json` selects it for `dotnet test`, and `UseMicrosoftTestingPlatformRunner`
 in the project file builds the test app for it. Coverage comes from `coverlet.MTP`; `xunit.runner.visualstudio`
 and `Microsoft.NET.Test.Sdk` are not referenced (both VSTest only).
@@ -406,8 +407,6 @@ dotnet list package --vulnerable --include-transitive
 
 Package versions live in `Directory.Packages.props`, and `CentralPackageVersionOverrideEnabled` is false
 so that a project cannot pin itself to a different version of a shared package.
-`Microsoft.AspNetCore.Mvc.Testing` and `Microsoft.AspNetCore.SignalR.Client` (an app extra, for
-`HubConnectionTests`) track the ASP.NET Core version rather than the test tools around them.
 
 # How the harness works
 
@@ -424,8 +423,8 @@ production types are written in full, `Player.Vm.Api.Domain.Models.Vm`, or throu
 `VmEntity`.) `Support/` holds the harness:
 
 - The `Crucible.Common.Testing` package (cmu-sei/crucible-common-dotnet, namespace
-  `Crucible.Common.Testing`, imported by the project file) - the app-neutral half, the same in every
-  Crucible API: `PostgresTestDatabase`, `ITestDatabase`, `TestSessions` and `AddTestDatabase`,
+  `Crucible.Common.Testing`, imported by the project file) - the app-neutral half, shared by the
+  Crucible APIs that use it: `PostgresTestDatabase`, `ITestDatabase`, `TestSessions` and `AddTestDatabase`,
   `CrucibleApiFactory<TEntryPoint>`, `DatabaseTestBase<TContext>`, `ApiTestBase<TContext>`,
   `TestAuthHandler` and `AddTestAuthentication`, `HubRecorder`, `HubHarness`, `StubHttpMessageHandler`,
   `RecordingLogger`, `Waits`. Its README describes it in full.
@@ -460,10 +459,14 @@ The shared `PostgresTestDatabase` clears only the template's connection pool aft
 purpose: the `EntityEventInterceptor` publishes entity events on `TransactionCommitted` and discards them
 on rollback, so a transaction per test would silently stop every entity event.
 
-Tests reach this through `Support/DatabaseTestBase.cs`: `Db` (a context over the test's own database),
-`NewContext()` for re-reading through a cold change tracker, `Seed(...)`, `Mediator` (the substituted
-mediator the test's own contexts publish entity events to), `Ct`, `WaitUntil`, and `NewLoggingContext()`
-for the usage log, deliberately not a `Db` of its own because almost no test needs it.
+Tests reach this through `Support/DatabaseTestBase.cs`. From the package's `DatabaseTestBase<VmContext>`:
+`Db` (a context over the test's own database), `NewContext()` for re-reading through a cold change
+tracker, `Seed(...)`, `Ct` and `WaitUntil`. vm.api's own additions: `Mediator` (the substituted mediator
+the test's own contexts publish entity events to, read from the session's services) and
+`NewLoggingContext()` for the usage log, deliberately not a `Db` of its own because almost no test needs
+it. `ApiTestBase` derives from the package's `ApiTestBase<VmContext>`, not from this class, so it has
+`NewLoggingContext()` of its own and no `Mediator`: a request's entity events go to the request's own
+mediator.
 
 ## The host
 
