@@ -219,12 +219,13 @@ public class AuthenticatingHandlerTests
     }
 
     /// <summary>
-    /// A transport failure (a refused connection, a name that does not resolve) reaches the caller as
-    /// <see cref="HttpClient"/>'s "did not return a response message", not as the failure itself.
+    /// A transport failure (a refused connection, a name that does not resolve) is sent once and then lost:
+    /// the handler returns no response rather than the failure.
     /// </summary>
     /// <remarks>
-    /// The same defect: <c>ExecuteAndCaptureAsync</c> captures the <see cref="HttpRequestException"/>, the
-    /// handler returns null, and <see cref="HttpClient"/> reports that instead.
+    /// The same defect: <c>ExecuteAndCaptureAsync</c> captures the <see cref="HttpRequestException"/> and
+    /// the handler returns null, so an <see cref="HttpClient"/> caller sees its own "did not return a
+    /// response message" error instead of the failure.
     /// </remarks>
     [Fact]
     public async Task SendAsync_WhenTheTransportFails_LosesTheFailure()
@@ -232,9 +233,12 @@ public class AuthenticatingHandlerTests
         Issues(await Token("token-1"));
         _http.Throws(Path);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Client().GetAsync(Path, Ct));
+        using var invoker = new HttpMessageInvoker(Handler());
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://player.test.local/{Path}");
 
-        Assert.Contains("did not return a response message", error.Message);
+        var response = await invoker.SendAsync(request, Ct);
+
+        Assert.Null(response);
         Assert.Single(_http.Sent);
     }
 
