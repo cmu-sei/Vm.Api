@@ -192,9 +192,17 @@ public class AuthenticatingHandlerTests
         Assert.Empty(_http.Sent);
     }
 
-    /// <summary>A request cancelled at its first retry is still sent all six times.</summary>
+    /// <summary>
+    /// A request cancelled at its first retry is sent once, and the handler then returns no response at
+    /// all rather than the cancellation.
+    /// </summary>
+    /// <remarks>
+    /// A defect, pinned as it stands. The retry's send throws, as a real transport does on a cancelled
+    /// token, and <c>ExecuteAndCaptureAsync</c> captures the exception instead of letting it through:
+    /// <c>result.Result</c> and <c>FinalHandledResult</c> are both null, and null is what is returned.
+    /// </remarks>
     [Fact]
-    public async Task SendAsync_WhenCancelledAtTheFirstRetry_StillSendsEveryAttempt()
+    public async Task SendAsync_WhenCancelledAtTheFirstRetry_ReturnsNoResponse()
     {
         Issues(await Token("token-1"));
         _http.Answers(Path, HttpStatusCode.Unauthorized);
@@ -206,8 +214,28 @@ public class AuthenticatingHandlerTests
 
         var response = await invoker.SendAsync(request, cancellation.Token);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Equal(6, _http.Sent.Count);
+        Assert.Null(response);
+        Assert.Single(_http.Sent);
+    }
+
+    /// <summary>
+    /// A transport failure (a refused connection, a name that does not resolve) reaches the caller as
+    /// <see cref="HttpClient"/>'s "did not return a response message", not as the failure itself.
+    /// </summary>
+    /// <remarks>
+    /// The same defect: <c>ExecuteAndCaptureAsync</c> captures the <see cref="HttpRequestException"/>, the
+    /// handler returns null, and <see cref="HttpClient"/> reports that instead.
+    /// </remarks>
+    [Fact]
+    public async Task SendAsync_WhenTheTransportFails_LosesTheFailure()
+    {
+        Issues(await Token("token-1"));
+        _http.Throws(Path);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Client().GetAsync(Path, Ct));
+
+        Assert.Contains("did not return a response message", error.Message);
+        Assert.Single(_http.Sent);
     }
 
     #endregion
