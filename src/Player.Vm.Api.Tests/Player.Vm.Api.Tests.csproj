@@ -19,8 +19,8 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="NSubstitute" />
-    <!-- The shared harness in Support/Shared (agent-docs/api-testing). -->
-    <Using Include="Crucible.Api.Testing" />
+    <!-- The shared harness, the Crucible.Common.Testing package. -->
+    <Using Include="Crucible.Common.Testing" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,17 +31,13 @@
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="coverlet.MTP" />
     <PackageReference Include="NSubstitute" />
-    <!-- Hosts Player.Vm.Api in process over TestServer, so the tests drive the real Startup. -->
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
-    <PackageReference Include="Testcontainers.PostgreSql" />
-    <!-- An app extra: connects to the hosted hubs over the real SignalR protocol (HubConnectionTests), so
-         the group names the hubs join and the ones the application broadcasts to are proved to agree on a
-         live connection. -->
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <!-- The shared harness: hosts Player.Vm.Api in process over TestServer, per-test databases on a
+         PostgreSQL container, and the SignalR client HubConnectionTests connects to the hosted hubs with. -->
+    <PackageReference Include="Crucible.Common.Testing" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The tests run on the ASP.NET Core shared framework already, because Mvc.Testing brings it, but
+    <!-- The tests run on the ASP.NET Core shared framework already, because Mvc.Testing (through Crucible.Common.Testing) brings it, but
          restore only prunes the packages a framework ships for frameworks the project names itself.
          Naming it drops System.Security.Cryptography.Xml 5.0.0, and the System.Drawing.Common 5.0.0
          under it, from VimClient's WCF packages, as it does in Player.Vm.Api; both are NuGet audit hits. -->

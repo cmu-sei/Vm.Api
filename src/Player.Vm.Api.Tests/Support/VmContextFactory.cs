@@ -23,18 +23,17 @@ namespace Player.Vm.Api.Tests.Support;
 internal static class VmContextFactory
 {
     /// <summary>
-    /// The provider a session shares across its contexts, and the substituted mediator tests assert on.
-    /// A substitute is right here: each session gets its own, and only its own test reads it.
+    /// The provider a session shares across its contexts, holding the substituted mediator tests assert
+    /// on (<c>DatabaseTestBase.Mediator</c>). A substitute is right here: each session gets its own, and
+    /// only its own test reads it.
     /// </summary>
-    public static (IServiceProvider Services, IMediator Mediator) CreateServices()
+    public static IServiceProvider CreateServices()
     {
-        var mediator = Substitute.For<IMediator>();
-
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton(mediator);
+        services.AddSingleton(Substitute.For<IMediator>());
 
-        return (services.BuildServiceProvider(), mediator);
+        return services.BuildServiceProvider();
     }
 
     /// <summary>

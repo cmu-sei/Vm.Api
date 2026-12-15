@@ -58,8 +58,7 @@ public class AuthenticationServiceTests
 
     public AuthenticationServiceTests()
     {
-        var factory = Substitute.For<IHttpClientFactory>();
-        factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_http, disposeHandler: false));
+        var factory = new StubHttpClientFactory(_http);
 
         var monitor = Substitute.For<IOptionsMonitor<IdentityClientOptions>>();
         monitor.CurrentValue.Returns(_options);

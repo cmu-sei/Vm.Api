@@ -1,8 +1,10 @@
 // Copyright 2026 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
-// vm.api adds NewLoggingContext(), for the usage-log database every session also carries.
+// vm.api adds NewLoggingContext(), for the usage-log database every session also carries, and Mediator.
 
+using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using Player.Vm.Api.Data;
 
 namespace Player.Vm.Api.Tests.Support;
@@ -13,8 +15,8 @@ namespace Player.Vm.Api.Tests.Support;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Everything a test uses (<c>Db</c>, <c>NewContext()</c>, <c>Session</c>, <c>Mediator</c>, <c>Ct</c>,
-/// <c>Seed</c>, <c>WaitUntil</c>) comes from the shared <see cref="DatabaseTestBase{TContext}"/>.
+/// The rest of what a test uses (<c>Db</c>, <c>NewContext()</c>, <c>Session</c>, <c>Ct</c>, <c>Seed</c>,
+/// <c>WaitUntil</c>) comes from the package's <see cref="DatabaseTestBase{TContext}"/>.
 /// </para>
 /// <para>
 /// The fixture arrives by constructor injection, which xUnit v3 satisfies from the
@@ -26,6 +28,9 @@ public abstract class DatabaseTestBase(DatabaseFixture fixture) : DatabaseTestBa
 {
     /// <summary>The run-wide fixture.</summary>
     protected DatabaseFixture Fixture { get; } = fixture;
+
+    /// <summary>The substituted mediator this test's entity events go to (<see cref="VmContextFactory.CreateServices"/>).</summary>
+    protected IMediator Mediator => Session.Services.GetRequiredService<IMediator>();
 
     /// <summary>
     /// A context over this test's usage-log database, the second database every session carries (see

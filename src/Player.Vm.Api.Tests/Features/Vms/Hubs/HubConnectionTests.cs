@@ -9,7 +9,6 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -47,18 +46,6 @@ public class HubConnectionTests(DatabaseFixture fixture, VmAppFactory factory)
 {
     private const string VmHubPath = "/hubs/vm";
     private const string ProgressHubPath = "/hubs/progress";
-
-    private readonly List<HubConnection> _connections = [];
-
-    public override async ValueTask DisposeAsync()
-    {
-        foreach (var connection in _connections)
-        {
-            await connection.DisposeAsync();
-        }
-
-        await base.DisposeAsync();
-    }
 
     #region Where the hubs are mapped
 
@@ -255,39 +242,18 @@ public class HubConnectionTests(DatabaseFixture fixture, VmAppFactory factory)
     #region Helpers
 
     /// <summary>
-    /// A client connected as <paramref name="actor"/>, over a WebSocket to the in-process server.
+    /// A client connected as <paramref name="actor"/>, through the package's <c>HubConnectionFor</c>: a
+    /// WebSocket to the in-process server, negotiation skipped, so the upgrade request is the one request
+    /// the connection makes. It carries the identity <see cref="TestAuthHandler"/> authenticates and this
+    /// test's database session, which the hub methods' scopes resolve their <c>VmContext</c> by. Teardown
+    /// disposes it.
     /// </summary>
-    /// <remarks>
-    /// <c>TestServer.CreateWebSocketClient()</c> gives a real WebSocket, so negotiation is skipped and the
-    /// upgrade request is the one request the connection makes. It carries what every
-    /// <see cref="ApiTestBase"/> client sends: the identity <see cref="TestAuthHandler"/> authenticates and
-    /// this test's database session, which the hub methods' scopes resolve their <c>VmContext</c> by.
-    /// </remarks>
     private async Task<HubConnection> Connect(string path, TestActor actor)
     {
-        var session = Client().DefaultRequestHeaders.GetValues(TestDatabaseScope.HeaderName).Single();
-
-        var connection = new HubConnectionBuilder()
-            .WithUrl($"http://localhost{path}", options =>
-            {
-                options.Transports = HttpTransportType.WebSockets;
-                options.SkipNegotiation = true;
-                options.WebSocketFactory = async (context, ct) =>
-                {
-                    var client = Factory.Server.CreateWebSocketClient();
-                    client.ConfigureRequest = request =>
-                    {
-                        request.Headers[TestAuthHandler.UserHeader] = actor.Id.ToString();
-                        request.Headers[TestAuthHandler.NameHeader] = actor.Name;
-                        request.Headers[TestDatabaseScope.HeaderName] = session;
-                    };
-
-                    return await client.ConnectAsync(context.Uri, ct);
-                };
-            })
-            .Build();
-
-        _connections.Add(connection);
+        var connection = HubConnectionFor(
+            path,
+            (TestAuthHandler.UserHeader, actor.Id.ToString()),
+            (TestAuthHandler.NameHeader, actor.Name));
 
         await connection.StartAsync(Ct);
 

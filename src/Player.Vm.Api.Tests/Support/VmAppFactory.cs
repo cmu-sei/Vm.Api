@@ -10,21 +10,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using NSubstitute.ClearExtensions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using Player.Api.Client;
 using Player.Vm.Api.Data;
 using Player.Vm.Api.Domain.Models;
@@ -34,6 +29,7 @@ using Player.Vm.Api.Domain.Vsphere.Services;
 using Player.Vm.Api.Features.Files.Models;
 using Player.Vm.Api.Features.Files.Providers;
 using Player.Vm.Api.Infrastructure.Authorization;
+using Xunit.Sdk;
 
 namespace Player.Vm.Api.Tests.Support;
 
@@ -63,9 +59,13 @@ namespace Player.Vm.Api.Tests.Support;
 /// pipeline behaviors poke after every power command.</item>
 /// </list>
 /// Removed: every <c>IHostedService</c>, each driven directly by its own test. Replaced: token validation
-/// (<see cref="TestAuthHandler"/>), <c>IHttpClientFactory</c> (<see cref="OutboundHttp"/>), and the
+/// (<see cref="TestAuthHandler"/>), <c>IHttpClientFactory</c> (<c>OutboundHttp</c>), and the
 /// <see cref="VmContext"/> and <see cref="VmLoggingContext"/> registrations, so each request reaches the
-/// databases of the test that sent it.
+/// databases of the test that sent it. Token validation and the context registrations are this
+/// factory's own calls (<c>AddTestAuthentication</c>, <c>AddTestDatabase</c>). The base,
+/// <see cref="CrucibleApiFactory{TEntryPoint}"/>, removes the hosted services, replaces
+/// <c>IHttpClientFactory</c>, and sends the host's log lines to the output of the test whose request
+/// wrote them.
 /// </para>
 /// <para>
 /// A substitute is safe here because one class's tests run one after another, so no other class's
@@ -74,7 +74,8 @@ namespace Player.Vm.Api.Tests.Support;
 /// <c>InitializeAsync</c>.
 /// </para>
 /// </remarks>
-public class VmAppFactory(DatabaseFixture database) : WebApplicationFactory<Startup>, ITestHttpHost, IAsyncLifetime
+public class VmAppFactory(DatabaseFixture database, IMessageSink diagnostics)
+    : CrucibleApiFactory<Startup>(diagnostics), IAsyncLifetime
 {
     /// <summary>The scopes every authenticated test request carries, as <c>appsettings.json</c> ships them.</summary>
     public const string AuthorizationScope = "player player-vm";
@@ -133,9 +134,6 @@ public class VmAppFactory(DatabaseFixture database) : WebApplicationFactory<Star
     /// </summary>
     public IIsoProvider IsoProvider { get; } = Substitute.For<IIsoProvider>();
 
-    /// <summary>Answers every request the application makes through <c>IHttpClientFactory</c>.</summary>
-    public StubHttpMessageHandler OutboundHttp { get; } = new();
-
     /// <summary>The database the host itself migrated at startup, for the harness's own tests.</summary>
     internal string HostDatabaseName => _hostSession.DatabaseName;
 
@@ -176,6 +174,9 @@ public class VmAppFactory(DatabaseFixture database) : WebApplicationFactory<Star
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // First: registers the test sessions, the outbound HTTP stub and removes the hosted services.
+        base.ConfigureWebHost(builder);
+
         // Production, so the exception middleware answers a 500 as deployed (the exception message in
         // Detail, not the stack trace).
         builder.UseEnvironment("Production");
@@ -195,11 +196,7 @@ public class VmAppFactory(DatabaseFixture database) : WebApplicationFactory<Star
 
         builder.ConfigureTestServices(services =>
         {
-            services.RemoveAll<IHostedService>();
-
-            services
-                .AddAuthentication(TestAuthHandler.SchemeName)
-                .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, null);
+            services.AddTestAuthentication();
 
             ReplaceContextRegistrations(services);
 
@@ -213,41 +210,28 @@ public class VmAppFactory(DatabaseFixture database) : WebApplicationFactory<Star
 
             services.RemoveAll<IIsoProvider>();
             services.AddSingleton(IsoProvider);
-
-            services.RemoveAll<IHttpClientFactory>();
-            services.AddSingleton<IHttpClientFactory>(new StubHttpClientFactory(OutboundHttp));
         });
-    }
-
-    /// <summary>Set once the host has started, after <c>Program.Main</c>'s <c>InitializeDatabase</c>.</summary>
-    private volatile bool _started;
-
-    protected override IHost CreateHost(IHostBuilder builder)
-    {
-        var host = base.CreateHost(builder);
-        _started = true;
-
-        return host;
     }
 
     /// <summary>
     /// Points <see cref="VmContext"/> and <see cref="VmLoggingContext"/> at the databases of the test that
-    /// sent the request, through the shared <see cref="TestDatabaseScope"/>.
+    /// sent the request (<c>AddTestDatabase</c>).
     /// </summary>
     /// <remarks>
-    /// <c>InitializeDatabase</c> resolves both contexts at startup, outside any request, so until the host
-    /// has started such a resolution gets the host's own databases; afterwards it throws, which
-    /// <c>HttpHarnessTests</c> asserts. A hub invocation over a live connection is outside a request too,
-    /// so a hub method that touched the database would throw; <c>HubConnectionTests</c> drives only
-    /// <c>ProgressHub</c>, which touches none. The request scope is the context's <c>ServiceProvider</c>, as
-    /// in production, so entity events reach the real handlers.
+    /// <c>InitializeDatabase</c> resolves <see cref="VmContext"/> at startup, outside any request, and
+    /// <see cref="VmLoggingContext"/> too where usage logging is on (<see cref="VmUsageLoggingEnabledFactory"/>).
+    /// Until the host has started such a resolution gets the host's own databases; afterwards it throws,
+    /// which <c>HttpHarnessTests</c> asserts. A hub invocation over a WebSocket runs inside the upgrade
+    /// request, which carries the test's session header, so a hub method reaches the calling test's
+    /// database (<c>HubConnectionTests</c> invokes <c>JoinVm</c> that way); under long polling it would
+    /// have no request and throw. The request scope is the context's <c>ServiceProvider</c>, as in
+    /// production, so entity events reach the real handlers.
     /// </remarks>
     private void ReplaceContextRegistrations(IServiceCollection services)
     {
-        TestDatabaseScope.ReplaceRegistration<VmContext>(
-            services, () => _started ? null : _hostSession);
-        TestDatabaseScope.ReplaceRegistration<VmLoggingContext>(
-            services, () => _started ? null : (ITestDatabaseSession<VmLoggingContext>)_hostSession);
+        services.AddTestDatabase<VmContext>(() => HasStarted ? null : _hostSession);
+        services.AddTestDatabase<VmLoggingContext>(
+            () => HasStarted ? null : (ITestDatabaseSession<VmLoggingContext>)_hostSession);
     }
 
     /// <summary>
@@ -298,7 +282,8 @@ public class VmAppFactory(DatabaseFixture database) : WebApplicationFactory<Star
 /// register, and <c>VmUsageLoggingSessionController</c> reads <c>IOptionsMonitor.CurrentValue</c> in its
 /// constructor rather than per request.
 /// </remarks>
-public sealed class VmUsageLoggingEnabledFactory(DatabaseFixture database) : VmAppFactory(database)
+public sealed class VmUsageLoggingEnabledFactory(DatabaseFixture database, IMessageSink diagnostics)
+    : VmAppFactory(database, diagnostics)
 {
     protected override bool VmUsageLoggingEnabled => true;
 }

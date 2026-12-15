@@ -486,8 +486,7 @@ public class CallbackBackgroundServiceTests(DatabaseFixture fixture) : DatabaseT
     /// </summary>
     private CallbackBackgroundService Service(bool usageLogging = true)
     {
-        var factory = Substitute.For<IHttpClientFactory>();
-        factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_http, disposeHandler: false));
+        var factory = new StubHttpClientFactory(_http);
 
         var options = Substitute.For<IOptionsMonitor<ClientOptions>>();
         options.CurrentValue.Returns(

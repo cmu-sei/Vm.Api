@@ -4,7 +4,7 @@ because the suite is deliberately being grown in stages - what it does not cover
 
 # Testing
 
-The suite contains 2,117 tests in 61 classes. All of them run today; nothing is skipped.
+The suite runs 2,348 tests (each theory case counted). All of them run today; nothing is skipped.
 
 It is built on xUnit v3, NSubstitute and Testcontainers, and needs nothing from the environment except
 Docker: no vCenter, no Proxmox cluster and no player.api. Docker pulls the `postgres:16-alpine` image the
@@ -355,9 +355,12 @@ The test project follows the Crucible API test standard (`agent-docs/api-testing
 `README.md` is the description of the shared parts, and `CONVENTIONS.md` is how tests are written). Two
 files in `src/Player.Vm.Api.Tests` are copied from it byte for byte and are not edited here:
 `Directory.Build.props` (imports the repository's own, then sets `TreatWarningsAsErrors` and keeps the
-NuGet restore warnings as warnings) and `xunit.runner.json`. The pinned test packages (`xunit.v3` 4.0.1,
-`coverlet.MTP` 10.0.1, `NSubstitute` 6.0.0, `Testcontainers.PostgreSql` 4.15.0,
-`Microsoft.AspNetCore.Mvc.Testing` 10.0.1) live in `Directory.Packages.props`. The suite runs on
+NuGet restore warnings as warnings) and `xunit.runner.json`. The test packages (`xunit.v3`, `coverlet.MTP`,
+`NSubstitute` and the harness package `Crucible.Common.Testing`) live in `Directory.Packages.props`.
+`Microsoft.AspNetCore.Mvc.Testing`, `Microsoft.AspNetCore.SignalR.Client` and `Testcontainers.PostgreSql`
+are not referenced here: they come through `Crucible.Common.Testing`, at the versions its release was
+built and tested with, which can be a later 10.0 patch than the API's own ASP.NET Core packages. A new
+ASP.NET Core major version arrives with a new release of the package. The suite runs on
 Microsoft.Testing.Platform: `global.json` selects it for `dotnet test`, and `UseMicrosoftTestingPlatformRunner`
 in the project file builds the test app for it. Coverage comes from `coverlet.MTP`; `xunit.runner.visualstudio`
 and `Microsoft.NET.Test.Sdk` are not referenced (both VSTest only).
@@ -404,8 +407,6 @@ dotnet list package --vulnerable --include-transitive
 
 Package versions live in `Directory.Packages.props`, and `CentralPackageVersionOverrideEnabled` is false
 so that a project cannot pin itself to a different version of a shared package.
-`Microsoft.AspNetCore.Mvc.Testing` and `Microsoft.AspNetCore.SignalR.Client` (an app extra, for
-`HubConnectionTests`) track the ASP.NET Core version rather than the test tools around them.
 
 # How the harness works
 
@@ -421,11 +422,12 @@ those namespaces `Domain.` and `Features.` resolve to the test project's folders
 production types are written in full, `Player.Vm.Api.Domain.Models.Vm`, or through an alias such as
 `VmEntity`.) `Support/` holds the harness:
 
-- `Support/Shared/` - the standard's shared files, byte-identical in every Crucible API and never edited
-  here: `PostgresTestDatabase`, `ITestDatabase`, `TestDatabaseScope`, `DatabaseTestBase<TContext>`,
-  `ApiTestBase<TContext>`, `TestAuthHandler`, `HubRecorder`, `HubHarness`, `StubHttpMessageHandler`,
-  `RecordingLogger`, `Waits` (namespace `Crucible.Api.Testing`). `agent-docs/api-testing/sync.sh --check`
-  reports any difference.
+- The `Crucible.Common.Testing` package (cmu-sei/crucible-common-dotnet, namespace
+  `Crucible.Common.Testing`, imported by the project file) - the app-neutral half, shared by the
+  Crucible APIs that use it: `PostgresTestDatabase`, `ITestDatabase`, `TestSessions` and `AddTestDatabase`,
+  `CrucibleApiFactory<TEntryPoint>`, `DatabaseTestBase<TContext>`, `ApiTestBase<TContext>`,
+  `TestAuthHandler` and `AddTestAuthentication`, `HubRecorder`, `HubHarness`, `StubHttpMessageHandler`,
+  `RecordingLogger`, `Waits`. Its README describes it in full.
 - `Support/` - the files built from the standard's templates: `DatabaseFixture`, `VmContextFactory`,
   `VmAppFactory`, `TestConfiguration`, `DatabaseTestBase`, `ApiTestBase`, `TestActor`, `TestData`,
   `ClaimsPrincipalBuilder`, `AuthorizationHarness`, `TestConsoleUrls`, and the harness self-tests
@@ -446,7 +448,7 @@ often as not, a separate server. Each instance starts its own `postgres:16-alpin
 test that asks for a database, migrates a template (`vm_template`, `vm_logging_template`) with the real
 migrations (both live in the API assembly, so no migrations assembly is named), and hands each test a
 clone made with `CREATE DATABASE ... TEMPLATE`, a file-level copy that costs milliseconds. A session is
-the pair: `ITestDatabaseSession<VmContext>` for the shared bases, and also
+the pair: `ITestDatabaseSession<VmContext>` for the package's bases, and also
 `ITestDatabaseSession<VmLoggingContext>`, which is how a request resolves the usage log and how
 `NewLoggingContext()` reaches it. `DatabaseHarnessTests` asserts the separation from both ends.
 
@@ -457,14 +459,19 @@ The shared `PostgresTestDatabase` clears only the template's connection pool aft
 purpose: the `EntityEventInterceptor` publishes entity events on `TransactionCommitted` and discards them
 on rollback, so a transaction per test would silently stop every entity event.
 
-Tests reach this through `Support/DatabaseTestBase.cs`: `Db` (a context over the test's own database),
-`NewContext()` for re-reading through a cold change tracker, `Seed(...)`, `Mediator` (the substituted
-mediator the test's own contexts publish entity events to), `Ct`, `WaitUntil`, and `NewLoggingContext()`
-for the usage log, deliberately not a `Db` of its own because almost no test needs it.
+Tests reach this through `Support/DatabaseTestBase.cs`. From the package's `DatabaseTestBase<VmContext>`:
+`Db` (a context over the test's own database), `NewContext()` for re-reading through a cold change
+tracker, `Seed(...)`, `Ct` and `WaitUntil`. vm.api's own additions: `Mediator` (the substituted mediator
+the test's own contexts publish entity events to, read from the session's services) and
+`NewLoggingContext()` for the usage log, deliberately not a `Db` of its own because almost no test needs
+it. `ApiTestBase` derives from the package's `ApiTestBase<VmContext>`, not from this class, so it has
+`NewLoggingContext()` of its own and no `Mediator`: a request's entity events go to the request's own
+mediator.
 
 ## The host
 
-`Support/VmAppFactory.cs` is a `WebApplicationFactory<Startup>` in the standard's **per-class** variant:
+`Support/VmAppFactory.cs` is a `CrucibleApiFactory<Startup>` (the package's `WebApplicationFactory`) in
+the standard's **per-class** variant:
 one host per test class, through `IClassFixture<VmAppFactory>`, because the tests arrange and assert on
 the NSubstitute doubles the host resolves. Its doc comment is the authoritative list of what is real; the
 shape of it is:
@@ -475,11 +482,14 @@ shape of it is:
   the entity-event handlers' View lookups are arranged per test), `ITaskService` / `IProxmoxTaskService` (the
   pollers the `CheckTasks` pipeline behaviors poke after a power command), `ICallbackBackgroundService`
   (the webhook send queue) and `IIsoProvider` (ISO storage on a hypervisor).
-- **Replaced**: token validation (the shared `TestAuthHandler`), `IHttpClientFactory` (the shared
-  `StubHttpClientFactory` over `Factory.OutboundHttp`), and the `VmContext` and `VmLoggingContext`
-  registrations (below).
-- **Removed**: every `IHostedService`. The background pollers would otherwise start dialing a vCenter
+- **Replaced**: token validation (the package's `TestAuthHandler`, through `AddTestAuthentication`),
+  `IHttpClientFactory` (`StubHttpClientFactory` over `Factory.OutboundHttp`, registered by the base), and
+  the `VmContext` and `VmLoggingContext` registrations (below).
+- **Removed**: every `IHostedService` (by the base). The background pollers would otherwise start dialing a vCenter
   that is not there, on their own schedule, in the middle of unrelated tests.
+- **Logs**: the host's log lines go to the output of the test whose request wrote them (the base's
+  per-test log routing); a line no test owns, such as host startup, goes to the run's diagnostic
+  messages, which a run shows with `--xunit-diagnostics on`.
 - **Real**: everything else, including `PlayerService` (every authorization and visibility decision),
   `VmService.CanAccessVm`, the handlers' own permission gates and the SignalR hub contexts
   (`HubConnectionTests` connects real clients to them).
@@ -531,24 +541,26 @@ token carries the ordinary scopes only.
 `AddEventPublishingDbContextFactory` and `AddDbContextPool` bake one connection string into pooled
 options when the container is built, so the application's own registrations cannot choose a database per
 request. The factory replaces both with a scoped registration that resolves the test's session through
-the shared `TestDatabaseScope.Resolve`, keyed on the `X-Test-Session` header every client from
+the factory's `TestSessions` (`AddTestDatabase`), keyed on the `X-Test-Session` header every client from
 `ApiTestBase` carries; the request scope is the context's `ServiceProvider`, as in production, so entity
 events reach the real handlers. A header rather than an `AsyncLocal`: a lookup that misses fails loudly
 and names the request it could not route.
 
-Both registrations are the shared two-argument `TestDatabaseScope.ReplaceRegistration`, given
-`() => _started ? null : _hostSession`. `Program.Main` matches neither convention `HostFactoryResolver` looks
+Both registrations are `AddTestDatabase`, given `() => HasStarted ? null : _hostSession` (cast to
+`ITestDatabaseSession<VmLoggingContext>` for the usage log). `Program.Main` matches neither convention `HostFactoryResolver` looks
 for, so `WebApplicationFactory` invokes `Main` on a background thread, and `Main` calls `InitializeDatabase`,
-which resolves both contexts with no request in flight and migrates them. So the host gets a pair of
+which resolves `VmContext` with no request in flight and migrates it, and the usage log's
+`VmLoggingContext` too where usage logging is on (`VmUsageLoggingEnabledFactory`). So the host gets a pair of
 throwaway databases cloned from the templates (the migration is then a no-op), and a resolution outside a
 request reaches them until `CreateHost` returns; after that it throws. `HttpHarnessTests` asserts that a
 request never lands there, that a request with no session header is refused, and that a context resolved
 outside a request after startup throws.
 
 Hub invocations reach the calling test's database too, over WebSockets. `HubConnectionTests` connects
-through `Factory.Server.CreateWebSocketClient()` with the actor's identity and the test's `X-Test-Session`
-header on the upgrade request (`SkipNegotiation`, the standard's recipe, CONVENTIONS.md section 1), and
-every invocation on that connection runs inside that request, so `TestDatabaseScope` finds the header and
+through the package's `HubConnectionFor`, a WebSocket over `Factory.Server.CreateWebSocketClient()` with
+negotiation skipped, carrying the actor's identity and the test's `X-Test-Session` header on the upgrade
+request, and teardown disposes the connection. Every invocation on that connection runs inside that
+request, so `TestSessions` finds the header and
 `PlayerService` answers for the connected actor. Under long polling each invocation would arrive in a poll
 request carrying no session header. The hub methods' own behaviour is still tested by direct invocation
 (`VmHubGroupTests`, `VmHubPresenceTests`), over the test's own context.
@@ -653,10 +665,10 @@ player.api, route by route.
   `RefusesUnmatched()`: a request nothing arranged **throws**, because a 404 would be swallowed by the error
   handling several of these tests are about. It replaced vm.api's own `RoutedHttpHandler`.
 - The hub tests use the shared `HubHarness` (`JoinedGroups`, `LeftGroups`, a connection id of the test's
-  choosing). `Support/RecordingHubHarness.cs` remains for `VmHubPresenceTests` alone: it keeps one ordered
-  log of every send with the list of groups it was addressed to, because the presence tests assert the
-  first and last `ActiveVirtualMachine` across groups and whether one send named several groups, which the
-  shared per-group proxies and `Sent<T>` do not express.
+  choosing). `Support/RecordingHubHarness.cs`, for `VmHubPresenceTests` alone, sends that harness's group
+  sends to a `HubRecorder<VmHub>` of the test's own, whose `Calls` keep one ordered entry per send naming
+  every group in it: the presence tests assert the first and last `ActiveVirtualMachine` across groups and
+  whether one send named several groups, which the per-group proxies and `Sent<T>` do not express.
 - What something outside a hub (an entity-event handler, a task poller) sends through an
   `IHubContext<THub>` is recorded by a shared `HubRecorder<THub>` the test constructs and hands it: `Calls`,
   every send in order (asserted empty for "nothing was sent at all"), `CallsOf(method)` (counted for

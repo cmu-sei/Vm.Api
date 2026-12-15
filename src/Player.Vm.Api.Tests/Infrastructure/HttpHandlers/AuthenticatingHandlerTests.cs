@@ -192,9 +192,9 @@ public class AuthenticatingHandlerTests
         Assert.Empty(_http.Sent);
     }
 
-    /// <summary>A request cancelled at its first retry is still sent all six times.</summary>
+    /// <summary>A request cancelled at its first retry is sent once, and the handler returns no response.</summary>
     [Fact]
-    public async Task SendAsync_WhenCancelledAtTheFirstRetry_StillSendsEveryAttempt()
+    public async Task SendAsync_WhenCancelledAtTheFirstRetry_ReturnsNoResponse()
     {
         Issues(await Token("token-1"));
         _http.Answers(Path, HttpStatusCode.Unauthorized);
@@ -206,8 +206,24 @@ public class AuthenticatingHandlerTests
 
         var response = await invoker.SendAsync(request, cancellation.Token);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Equal(6, _http.Sent.Count);
+        Assert.Null(response);
+        Assert.Single(_http.Sent);
+    }
+
+    /// <summary>A request whose transport fails is sent once, and the handler returns no response.</summary>
+    [Fact]
+    public async Task SendAsync_WhenTheTransportFails_ReturnsNoResponse()
+    {
+        Issues(await Token("token-1"));
+        _http.Throws(Path);
+
+        using var invoker = new HttpMessageInvoker(Handler());
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://player.test.local/{Path}");
+
+        var response = await invoker.SendAsync(request, Ct);
+
+        Assert.Null(response);
+        Assert.Single(_http.Sent);
     }
 
     #endregion

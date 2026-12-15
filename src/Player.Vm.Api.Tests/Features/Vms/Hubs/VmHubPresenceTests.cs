@@ -127,7 +127,7 @@ public class VmHubPresenceTests : DatabaseTestBase
                 $"{VmUsersPrefix}-{view}-{vm.Id}",
                 $"{UserPrefix}-{view}"
             ],
-            _harness.Sends.First(x => x.Method == VmHubMethods.ActiveVirtualMachine).Groups);
+            _harness.Recorder.Calls.First(x => x.Method == VmHubMethods.ActiveVirtualMachine).Names);
     }
 
     [Fact]
@@ -139,11 +139,11 @@ public class VmHubPresenceTests : DatabaseTestBase
 
         await Hub.SetActiveVirtualMachine(vm.Id);
 
-        var send = _harness.Sends.First(x => x.Method == VmHubMethods.ActiveVirtualMachine);
-        Assert.Equal<object>(vm.Id, send.Args[0]);
-        Assert.Equal<object>(_harness.UserId, send.Args[1]);
-        Assert.IsType<DateTimeOffset>(send.Args[2]);
-        Assert.Equal<Guid>([team], (IEnumerable<Guid>)send.Args[3]);
+        var send = _harness.Recorder.Calls.First(x => x.Method == VmHubMethods.ActiveVirtualMachine);
+        Assert.Equal<object>(vm.Id, send.Arguments[0]);
+        Assert.Equal<object>(_harness.UserId, send.Arguments[1]);
+        Assert.IsType<DateTimeOffset>(send.Arguments[2]);
+        Assert.Equal<Guid>([team], (IEnumerable<Guid>)send.Arguments[3]);
     }
 
     /// <summary>
@@ -162,7 +162,7 @@ public class VmHubPresenceTests : DatabaseTestBase
 
         await Hub.SetActiveVirtualMachine(vm.Id);
 
-        var recipients = _harness.Recipients(VmHubMethods.ActiveVirtualMachine);
+        var recipients = _harness.Recorder.Recipients(VmHubMethods.ActiveVirtualMachine);
         Assert.Contains($"{UserPrefix}-{primary}", recipients);
         Assert.DoesNotContain($"{UserPrefix}-{vmTeam}", recipients);
     }
@@ -184,7 +184,7 @@ public class VmHubPresenceTests : DatabaseTestBase
 
         await Hub.SetActiveVirtualMachine(vm.Id);
 
-        var recipients = _harness.Recipients(VmHubMethods.ActiveVirtualMachine);
+        var recipients = _harness.Recorder.Recipients(VmHubMethods.ActiveVirtualMachine);
         Assert.Contains($"{UserPrefix}-{mine}", recipients);
         Assert.DoesNotContain($"{UserPrefix}-{theirs}", recipients);
     }
@@ -205,7 +205,7 @@ public class VmHubPresenceTests : DatabaseTestBase
 
         await Hub.SetActiveVirtualMachine(vm.Id);
 
-        Assert.Empty(_harness.Recipients(VmHubMethods.ActiveVirtualMachine));
+        Assert.Empty(_harness.Recorder.Recipients(VmHubMethods.ActiveVirtualMachine));
     }
 
     /// <summary>
@@ -226,16 +226,16 @@ public class VmHubPresenceTests : DatabaseTestBase
 
         await Hub.SetActiveVirtualMachine(vm.Id);
 
-        var channels = _harness.Recipients(VmHubMethods.CurrentVirtualMachineUsers);
+        var channels = _harness.Recorder.Recipients(VmHubMethods.CurrentVirtualMachineUsers);
         Assert.Equal(2, channels.Count);
         Assert.Contains($"{VmUsersPrefix}-{team}-{vm.Id}", channels);
         Assert.Contains($"{VmUsersPrefix}-{view}-{vm.Id}", channels);
         Assert.All(
-            _harness.Sends.Where(x => x.Method == VmHubMethods.CurrentVirtualMachineUsers),
+            _harness.Recorder.Calls.Where(x => x.Method == VmHubMethods.CurrentVirtualMachineUsers),
             send =>
             {
-                Assert.Equal<object>(vm.Id, send.Args[0]);
-                Assert.Equal<string>(["alice"], (IEnumerable<string>)send.Args[1]);
+                Assert.Equal<object>(vm.Id, send.Arguments[0]);
+                Assert.Equal<string>(["alice"], (IEnumerable<string>)send.Arguments[1]);
             });
     }
 
@@ -342,11 +342,11 @@ public class VmHubPresenceTests : DatabaseTestBase
         await Hub.SetActiveVirtualMachine(vm.Id);
         await Hub.UnsetActiveVirtualMachine();
 
-        var sends = _harness.Sends.Where(x => x.Method == VmHubMethods.ActiveVirtualMachine).ToArray();
-        var unset = Assert.Single(sends, x => x.Args[0] is null);
-        Assert.Equal<object>(_harness.UserId, unset.Args[1]);
-        Assert.Null(unset.Args[2]);
-        Assert.Equal<string>(sends[0].Groups.Order().ToArray(), unset.Groups.Order().ToArray());
+        var sends = _harness.Recorder.Calls.Where(x => x.Method == VmHubMethods.ActiveVirtualMachine).ToArray();
+        var unset = Assert.Single(sends, x => x.Arguments[0] is null);
+        Assert.Equal<object>(_harness.UserId, unset.Arguments[1]);
+        Assert.Null(unset.Arguments[2]);
+        Assert.Equal<string>(sends[0].Names.Order().ToArray(), unset.Names.Order().ToArray());
     }
 
     /// <summary>
@@ -368,7 +368,7 @@ public class VmHubPresenceTests : DatabaseTestBase
 
         Assert.Contains(
             $"{UserPrefix}-{_harness.UserId}-{team}",
-            _harness.Sends.Last(x => x.Method == VmHubMethods.ActiveVirtualMachine).Groups);
+            _harness.Recorder.Calls.Last(x => x.Method == VmHubMethods.ActiveVirtualMachine).Names);
     }
 
     [Fact]
@@ -393,7 +393,7 @@ public class VmHubPresenceTests : DatabaseTestBase
     {
         await Hub.UnsetActiveVirtualMachine();
 
-        Assert.Empty(_harness.Sends);
+        Assert.Empty(_harness.Recorder.Calls);
         await _usageLog.DidNotReceive().CloseVmLogEntry(
             Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -413,7 +413,7 @@ public class VmHubPresenceTests : DatabaseTestBase
         await Hub.SetActiveVirtualMachine(vm.Id);
         await Hub.OnDisconnectedAsync(null);
 
-        Assert.Null(_harness.Sends.Last(x => x.Method == VmHubMethods.ActiveVirtualMachine).Args[0]);
+        Assert.Null(_harness.Recorder.Calls.Last(x => x.Method == VmHubMethods.ActiveVirtualMachine).Arguments[0]);
         Assert.Null(_active.GetActiveVirtualMachineForUser(_harness.UserId));
         await _usageLog.Received(1).CloseVmLogEntry(_harness.UserId, vm.Id, Arg.Any<CancellationToken>());
     }
@@ -436,7 +436,7 @@ public class VmHubPresenceTests : DatabaseTestBase
         await otherTab.Attach(new VmHub(_active, _usageLog, _views, _player.Service, _vms, _xApi, Db))
             .OnDisconnectedAsync(null);
 
-        Assert.Empty(otherTab.Sends);
+        Assert.Empty(otherTab.Recorder.Calls);
         Assert.Equal(vm.Id, _active.GetActiveVirtualMachineForUser(_harness.UserId).VmId);
     }
 
