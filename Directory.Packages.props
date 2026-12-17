@@ -37,8 +37,8 @@
 
   <!-- The hypervisors. -->
   <ItemGroup>
-    <PackageVersion Include="Corsinvest.ProxmoxVE.Api" Version="9.2.6" />
-    <PackageVersion Include="Corsinvest.ProxmoxVE.Api.Extension" Version="9.2.6" />
+    <PackageVersion Include="Corsinvest.ProxmoxVE.Api" Version="9.3.0" />
+    <PackageVersion Include="Corsinvest.ProxmoxVE.Api.Extension" Version="9.3.0" />
     <PackageVersion Include="VimClient" Version="7.0.0" />
   </ItemGroup>
 
