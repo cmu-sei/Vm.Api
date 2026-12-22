@@ -298,13 +298,17 @@ public class XApiService : IXApiService
                     Type = new Uri("http://activitystrea.ms/schema/1.0/application"),
                     Name = name,
                     Description = description,
-                    // The page needs the team, which unfollowing is not told.
-                    MoreInfo = teamId.HasValue
-                        ? BuildMoreInfo(_options.ConsoleUiUrl, $"/user/{userId}/view/{viewId}/console?teamId={teamId}")
-                        : null,
+                    MoreInfo = BuildMoreInfo(_options.ConsoleUiUrl, $"/user/{userId}/view/{viewId}/console?teamId={teamId}"),
                     Extensions = new TinCan.Extensions(extensions)
                 }
             };
+
+            // Unfollowing is not told the team, which the link needs. It names the activity by id alone, because an
+            // LRS may keep the latest definition and this one would replace what following sent with less.
+            if (!teamId.HasValue)
+            {
+                activity.Definition = null;
+            }
 
             // The team being watched, which need not be one the watcher is on, so no member is claimed.
             // Unfollowing is not told the team, so it carries none.
@@ -505,7 +509,7 @@ public class XApiService : IXApiService
         try
         {
             // Fetching a token for Player API blocks its thread and does not watch the timeout, so the wait is
-            // ended here rather than left to the call.
+            // ended here rather than left to the call. The abandoned call keeps its thread until it finishes.
             return await Task.Run(() => lookUp(timeout.Token), timeout.Token).WaitAsync(timeout.Token);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -748,13 +752,18 @@ public class XApiService : IXApiService
         };
     }
 
-    // The address users are given for this Vm, which may be its own or one set for its type. ConsoleUiUrl
-    // stands in for the default, so that leaving it unset leaves the link out.
+    // The address users are given for this Vm, which may be its own or one set for its type, with ConsoleUiUrl
+    // standing in for the default. Leaving ConsoleUiUrl unset leaves the link out for every Vm.
     private Uri BuildVmConsoleMoreInfo(VmEntity vm)
     {
+        if (!TryGetWebUrl(_options.ConsoleUiUrl, out _))
+        {
+            return null;
+        }
+
         var url = vm.GetUrl(new ConsoleUrlOptions
         {
-            DefaultUrl = _options.ConsoleUiUrl ?? string.Empty,
+            DefaultUrl = _options.ConsoleUiUrl,
             Vsphere = _consoleUrls.Vsphere,
             Proxmox = _consoleUrls.Proxmox,
             Guacamole = _consoleUrls.Guacamole

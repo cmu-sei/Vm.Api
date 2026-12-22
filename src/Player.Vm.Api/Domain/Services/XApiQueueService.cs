@@ -42,7 +42,18 @@ public class XApiQueueService : IXApiQueueService
         statement.RetryCount = 0;
 
         _context.XApiQueuedStatements.Add(statement);
-        await _context.SaveChangesAsync(ct);
+
+        try
+        {
+            await _context.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            // The context is shared with the user's action, whose next save would otherwise try this one again
+            // and fail with it.
+            _context.Entry(statement).State = EntityState.Detached;
+            throw;
+        }
     }
 
     public async Task<IReadOnlyList<XApiQueuedStatementEntity>> DequeueAsync(int batchSize, CancellationToken ct = default)

@@ -210,6 +210,25 @@ public class XApiServiceTests : DatabaseTestBase
             statements.Select(x => x["context"]["extensions"][Extension + "snapshot"].Value<string>()).Order());
     }
 
+    [Theory]
+    [InlineData("power-on", "power-operation=PowerOn")]
+    [InlineData("snapshot-created", "snapshot=clean")]
+    [InlineData("iso-mounted", "iso=a.iso")]
+    [InlineData("network-changed", "network-adapter=net0,network=vmbr1")]
+    [InlineData("vm-created", "")]
+    public async Task An_action_lists_what_it_used_on_the_context(string verb, string expected)
+    {
+        var vm = await SeedVm(_teamId);
+
+        await Track(Service(), verb, vm);
+
+        var (_, statement) = await Stored();
+        var extensions = (JObject)statement["context"]["extensions"] ?? [];
+        Assert.Equal(
+            expected,
+            string.Join(",", extensions.Properties().Select(x => $"{x.Name.Replace(Extension, "")}={x.Value}")));
+    }
+
     /// <summary>
     /// The actor's own team rather than the Vm's: someone who can see the whole view acts on another team's
     /// Vm as the team they are on.
@@ -439,6 +458,27 @@ public class XApiServiceTests : DatabaseTestBase
         Assert.Null(statement["context"]["team"]);
     }
 
+    /// <summary>
+    /// Both name one activity, and unfollowing has no team to link with, so it sends no definition for an LRS
+    /// to keep in place of the one following sent.
+    /// </summary>
+    [Fact]
+    public async Task Unfollowing_names_the_followed_activity_without_redefining_it()
+    {
+        var userId = Guid.NewGuid();
+        var service = Service();
+
+        await service.TrackUserFollowedAsync(userId, "Ada", _viewId, _teamId, Ct);
+        await service.TrackUserUnfollowedAsync(userId, "Ada", _viewId, Ct);
+
+        var statements = await AllStored();
+        var followed = Assert.Single(statements, x => x["context"]["team"] is not null);
+        var unfollowed = Assert.Single(statements, x => x["context"]["team"] is null);
+        Assert.Equal(Text(followed, "object.id"), Text(unfollowed, "object.id"));
+        Assert.NotNull(followed["object"]["definition"]);
+        Assert.Null(unfollowed["object"]["definition"]);
+    }
+
     // ---- moreInfo ----
 
     [Fact]
@@ -490,6 +530,7 @@ public class XApiServiceTests : DatabaseTestBase
     {
         _options.ConsoleUiUrl = url;
         _options.VmUiUrl = url;
+        _consoleUrls.Proxmox = new ProxmoxConsoleUrlOptions { Url = "https://proxmox-console.example.test" };
         var vm = await SeedVm(_teamId);
 
         Assert.Null(await MoreInfo(x => x.TrackConsoleOpenedAsync(vm.Id, [_teamId], Ct)));
@@ -511,6 +552,29 @@ public class XApiServiceTests : DatabaseTestBase
         await Track(Service(queue: queue), verb, vm);
 
         await queue.Received(1).EnqueueAsync(Arg.Any<XApiQueuedStatementEntity>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// The queue shares the request's context, and VmHub saves the user's last Vm after recording the console,
+    /// so a statement left pending there would fail that save.
+    /// </summary>
+    [Fact]
+    public async Task A_statement_the_database_refuses_is_not_tried_again_by_the_actions_next_save()
+    {
+        var vm = await SeedVm(_teamId);
+        var entity = Db.Model.FindEntityType(typeof(XApiQueuedStatementEntity));
+#pragma warning disable EF1002 // the table name comes from the model
+        await Db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{entity.GetTableName()}\"", Ct);
+#pragma warning restore EF1002
+
+        await Service().TrackConsoleOpenedAsync(vm.Id, [_teamId], Ct);
+
+        var next = new VmEntity { Id = Guid.NewGuid(), Name = "web-02" };
+        Db.Vms.Add(next);
+        await Db.SaveChangesAsync(Ct);
+
+        await using var context = NewContext();
+        Assert.True(await context.Vms.AnyAsync(x => x.Id == next.Id, Ct));
     }
 
     // ---- The configuration switch ----
