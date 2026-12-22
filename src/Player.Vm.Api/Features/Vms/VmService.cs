@@ -411,7 +411,7 @@ namespace Player.Vm.Api.Features.Vms
 
             _context.Vms.Add(vmEntity);
             await SaveRegisteringProxmoxVm(form.ProxmoxVmInfo, ct);
-            await _xApiService.TrackVmCreatedAsync(vmEntity, ct);
+            await _xApiService.TrackVmCreatedAsync(vmEntity, CancellationToken.None);
 
             return vmEntity.ToVm(_consoleUrls);
         }
@@ -543,7 +543,7 @@ namespace Player.Vm.Api.Features.Vms
 
             _context.Vms.Remove(vmEntity);
             await _context.SaveChangesAsync(ct);
-            await _xApiService.TrackVmDeletedAsync(vmEntity, ct);
+            await _xApiService.TrackVmDeletedAsync(vmEntity, CancellationToken.None);
 
             return true;
         }

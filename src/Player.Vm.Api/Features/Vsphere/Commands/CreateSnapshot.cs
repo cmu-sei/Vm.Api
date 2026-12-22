@@ -51,7 +51,7 @@ namespace Player.Vm.Api.Features.Vsphere
                     "You do not have permission to manage snapshots for this vm.");
                 var result = await _vsphereService.CreateSnapshot(
                     vm.Id, request.SnapshotName, request.Description, request.IncludeMemory);
-                await _xApiService.TrackSnapshotCreatedAsync(vm.Id, request.SnapshotName, cancellationToken);
+                await _xApiService.TrackSnapshotCreatedAsync(vm.Id, request.SnapshotName, CancellationToken.None);
                 return result;
             }
         }

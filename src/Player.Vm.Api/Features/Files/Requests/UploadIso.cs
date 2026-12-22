@@ -49,7 +49,7 @@ namespace Player.Vm.Api.Features.Files.Requests
             var scopeIds = await _isoService.ResolveUploadScopeIdsAsync(viewId, scope, teamIds, ct);
 
             var result = await _isoService.UploadAsync(viewId, scopeIds, filename, file.OpenReadStream, ct);
-            await _xApiService.TrackIsoUploadedAsync(viewId, scope, filename, ct);
+            await _xApiService.TrackIsoUploadedAsync(viewId, scope, filename, CancellationToken.None);
             return result;
         }
     }

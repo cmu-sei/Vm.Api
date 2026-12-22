@@ -95,7 +95,7 @@ namespace Player.Vm.Api.Features.Vsphere
                     vm.Id,
                     request.Adapter,
                     request.Network,
-                    cancellationToken);
+                    CancellationToken.None);
 
                 return await base.GetVsphereVirtualMachine(vm, cancellationToken);
             }

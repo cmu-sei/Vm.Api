@@ -55,6 +55,8 @@ public class XApiServiceTests : DatabaseTestBase
         Platform = "Crucible"
     };
 
+    private readonly ConsoleUrlOptions _consoleUrls = new();
+
     public XApiServiceTests(DatabaseFixture fixture) : base(fixture)
     {
         _player = new PlayerHarness(Guid.NewGuid(), TestContext.Current.CancellationToken);
@@ -189,6 +191,26 @@ public class XApiServiceTests : DatabaseTestBase
     }
 
     /// <summary>
+    /// Reverting to two snapshots names one activity, so which snapshot it was is on the statement: on the
+    /// definition, an LRS would keep only the latest.
+    /// </summary>
+    [Fact]
+    public async Task What_an_action_used_is_on_the_statement_and_not_the_shared_definition()
+    {
+        var vm = await SeedVm(_teamId);
+        var service = Service();
+
+        await service.TrackSnapshotRevertedAsync(vm.Id, "clean", Ct);
+        await service.TrackSnapshotRevertedAsync(vm.Id, "baseline", Ct);
+
+        var statements = await AllStored();
+        Assert.True(JToken.DeepEquals(statements[0]["object"], statements[1]["object"]));
+        Assert.Equal(
+            new[] { "baseline", "clean" },
+            statements.Select(x => x["context"]["extensions"][Extension + "snapshot"].Value<string>()).Order());
+    }
+
+    /// <summary>
     /// The actor's own team rather than the Vm's: someone who can see the whole view acts on another team's
     /// Vm as the team they are on.
     /// </summary>
@@ -245,6 +267,50 @@ public class XApiServiceTests : DatabaseTestBase
         var (queued, statement) = await Stored();
         Assert.Null(queued.ViewId);
         Assert.Null(statement["context"]["registration"]);
+    }
+
+    /// <summary>The view goes with the team, so losing the team's name must not register another of the Vm's views.</summary>
+    [Fact]
+    public async Task A_failure_naming_the_team_keeps_the_view_the_team_is_in()
+    {
+        var otherTeamId = Guid.NewGuid();
+        Place(otherTeamId, "Red Team", Guid.NewGuid());
+        var vm = await SeedVm(otherTeamId, _teamId);
+        _player.Views.GetViewIdsForTeams(Arg.Any<IEnumerable<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns([_player.Directory.ViewOf(otherTeamId).Value, _viewId]);
+        _player.Sees(_viewId, _teamId, canViewAllTeams: false, [_teamId]);
+        _player.Views.GetInfoForTeams(Arg.Any<IEnumerable<Guid>>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new HttpRequestException("connection refused"));
+
+        await Service().TrackPowerOperationAsync(vm.Id, PowerOperation.PowerOn, Ct);
+
+        var (queued, statement) = await Stored();
+        Assert.Equal(_viewId, queued.ViewId);
+        Assert.Equal(_viewId.ToString(), Text(statement, "context.registration"));
+        Assert.Equal(_teamId.ToString(), Text(statement, "context.team.account.name"));
+    }
+
+    /// <summary>Fetching a token for Player API blocks its thread and ignores cancellation.</summary>
+    [Fact]
+    public async Task A_lookup_that_ignores_the_timeout_is_not_waited_for()
+    {
+        var vm = await SeedVm(_teamId);
+        using var release = new ManualResetEventSlim();
+        var players = Substitute.For<IPlayerService>();
+        players.GetVisibilityContextAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
+                return VisibilityContext.Empty;
+            });
+        var started = Stopwatch.GetTimestamp();
+
+        await Service(players).TrackPowerOperationAsync(vm.Id, PowerOperation.PowerOn, Ct);
+
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        release.Set();
+        Assert.InRange(elapsed, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(20));
+        await Stored();
     }
 
     /// <summary>
@@ -383,8 +449,33 @@ public class XApiServiceTests : DatabaseTestBase
 
         Assert.Equal($"{ConsoleUiUrl}/vm/{vm.Id}/console", await MoreInfo(x => x.TrackConsoleOpenedAsync(vm.Id, [_teamId], Ct)));
         Assert.Equal($"{ConsoleUiUrl}/vm/{vm.Id}/console", await MoreInfo(x => x.TrackPowerOperationAsync(vm.Id, PowerOperation.Reboot, Ct)));
-        Assert.Equal($"{ConsoleUiUrl}/user/{userId}/view/{_viewId}/console", await MoreInfo(x => x.TrackUserFollowedAsync(userId, "Ada", _viewId, _teamId, Ct)));
+        Assert.Equal($"{ConsoleUiUrl}/user/{userId}/view/{_viewId}/console?teamId={_teamId}", await MoreInfo(x => x.TrackUserFollowedAsync(userId, "Ada", _viewId, _teamId, Ct)));
+        Assert.Null(await MoreInfo(x => x.TrackUserUnfollowedAsync(userId, "Ada", _viewId, Ct)));
         Assert.Equal($"{VmUiUrl}/views/{_viewId}", await MoreInfo(x => x.TrackIsoUploadedAsync(_viewId, "view", "a.iso", Ct)));
+    }
+
+    /// <summary>A Vm's console is not always in the console UI at its default address.</summary>
+    [Fact]
+    public async Task A_vms_moreInfo_is_the_address_its_users_are_given()
+    {
+        var vm = await SeedVm(_teamId);
+        _consoleUrls.Proxmox = new ProxmoxConsoleUrlOptions { Url = "https://proxmox-console.example.test" };
+
+        Assert.Equal(
+            $"https://proxmox-console.example.test/vm/{vm.Id}/console",
+            await MoreInfo(x => x.TrackConsoleOpenedAsync(vm.Id, [_teamId], Ct)));
+
+        await using (var context = NewContext())
+        {
+            await context.Vms.Where(x => x.Id == vm.Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.Url, "https://elsewhere.example.test/desktop"), Ct);
+        }
+
+        Db.ChangeTracker.Clear();
+
+        Assert.Equal(
+            "https://elsewhere.example.test/desktop",
+            await MoreInfo(x => x.TrackConsoleOpenedAsync(vm.Id, [_teamId], Ct)));
     }
 
     /// <summary>
@@ -407,6 +498,21 @@ public class XApiServiceTests : DatabaseTestBase
         Assert.Null(await MoreInfo(x => x.TrackIsoUploadedAsync(_viewId, "view", "a.iso", Ct)));
     }
 
+    /// <summary>The user's action has already happened, so a statement that cannot be stored must not fail it.</summary>
+    [Theory]
+    [MemberData(nameof(VmActions))]
+    public async Task A_queue_that_fails_does_not_fail_the_action(string verb)
+    {
+        var vm = await SeedVm(_teamId);
+        var queue = Substitute.For<IXApiQueueService>();
+        queue.EnqueueAsync(Arg.Any<XApiQueuedStatementEntity>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("the database is down"));
+
+        await Track(Service(queue: queue), verb, vm);
+
+        await queue.Received(1).EnqueueAsync(Arg.Any<XApiQueuedStatementEntity>(), Arg.Any<CancellationToken>());
+    }
+
     // ---- The configuration switch ----
 
     [Fact]
@@ -422,14 +528,15 @@ public class XApiServiceTests : DatabaseTestBase
 
     // ---- Helpers ----
 
-    private XApiService Service(IPlayerService players = null) =>
+    private XApiService Service(IPlayerService players = null, IXApiQueueService queue = null) =>
         new(
             Db,
             _player.Views,
             players ?? _player.Service,
             _player.User,
             _options,
-            new XApiQueueService(Db, NullLogger<XApiQueueService>.Instance),
+            _consoleUrls,
+            queue ?? new XApiQueueService(Db, NullLogger<XApiQueueService>.Instance),
             NullLogger<XApiService>.Instance);
 
     private void Place(Guid teamId, string name, Guid viewId)

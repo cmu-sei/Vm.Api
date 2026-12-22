@@ -73,7 +73,7 @@ namespace Player.Vm.Api.Features.Vsphere
                     vm.Id, VmType.Vsphere, vm.TeamIds, request.Iso, cancellationToken);
 
                 await _vsphereService.ReconfigureVm(request.Id, Feature.iso, "", iso);
-                await _xApiService.TrackIsoMountedAsync(vm.Id, iso, cancellationToken);
+                await _xApiService.TrackIsoMountedAsync(vm.Id, iso, CancellationToken.None);
 
                 return await base.GetVsphereVirtualMachine(vm, cancellationToken);
             }

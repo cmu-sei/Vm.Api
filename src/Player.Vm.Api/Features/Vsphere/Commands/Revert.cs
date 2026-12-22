@@ -48,7 +48,7 @@ namespace Player.Vm.Api.Features.Vsphere
             {
                 var vm = await base.GetVm(request.Id, [AppSystemPermission.RevertVms], [AppViewPermission.RevertVms], [], cancellationToken, "You do not have permission to revert this vm.");
                 await _vsphereService.RevertToCurrentSnapshot(vm.Id);
-                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.Revert, cancellationToken);
+                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.Revert, CancellationToken.None);
             }
         }
     }

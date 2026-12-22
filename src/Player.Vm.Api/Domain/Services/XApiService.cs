@@ -57,6 +57,7 @@ public class XApiService : IXApiService
     private readonly IPlayerService _playerService;
     private readonly ClaimsPrincipal _user;
     private readonly XApiOptions _options;
+    private readonly ConsoleUrlOptions _consoleUrls;
     private readonly IXApiQueueService _queue;
     private readonly ILogger<XApiService> _logger;
     private bool _playerTimedOut;
@@ -67,6 +68,7 @@ public class XApiService : IXApiService
         IPlayerService playerService,
         IPrincipal user,
         XApiOptions options,
+        ConsoleUrlOptions consoleUrls,
         IXApiQueueService queue,
         ILogger<XApiService> logger)
     {
@@ -75,6 +77,7 @@ public class XApiService : IXApiService
         _playerService = playerService;
         _user = user as ClaimsPrincipal;
         _options = options;
+        _consoleUrls = consoleUrls;
         _queue = queue;
         _logger = logger;
     }
@@ -295,7 +298,10 @@ public class XApiService : IXApiService
                     Type = new Uri("http://activitystrea.ms/schema/1.0/application"),
                     Name = name,
                     Description = description,
-                    MoreInfo = BuildMoreInfo(_options.ConsoleUiUrl, $"/user/{userId}/view/{viewId}/console"),
+                    // The page needs the team, which unfollowing is not told.
+                    MoreInfo = teamId.HasValue
+                        ? BuildMoreInfo(_options.ConsoleUiUrl, $"/user/{userId}/view/{viewId}/console?teamId={teamId}")
+                        : null,
                     Extensions = new TinCan.Extensions(extensions)
                 }
             };
@@ -436,9 +442,9 @@ public class XApiService : IXApiService
         var vmTeamIds = vm.VmTeams.Select(vmTeam => vmTeam.TeamId).ToArray();
         var viewIds = await GetViewIdsAsync(vmTeamIds, ct);
 
-        var actorTeamIds = await LookUpInPlayerAsync<Guid[]>(async token =>
+        var actorTeams = await LookUpInPlayerAsync<(Guid ViewId, Guid TeamId)[]>(async token =>
         {
-            var primaryTeamIds = new List<Guid>();
+            var primaryTeams = new List<(Guid ViewId, Guid TeamId)>();
 
             foreach (var viewId in viewIds)
             {
@@ -446,20 +452,22 @@ public class XApiService : IXApiService
 
                 if (visibility.PrimaryTeamId.HasValue && vmTeamIds.Any(visibility.TeamIds.Contains))
                 {
-                    primaryTeamIds.Add(visibility.PrimaryTeamId.Value);
+                    primaryTeams.Add((viewId, visibility.PrimaryTeamId.Value));
                 }
             }
 
-            return primaryTeamIds.ToArray();
+            return primaryTeams.ToArray();
         }, [], ct);
 
-        if (actorTeamIds.Length == 0)
+        if (actorTeams.Length == 0)
         {
             return (viewIds.FirstOrDefault(), null);
         }
 
-        var (actorViewId, team) = await ResolveActorTeamAsync(actorTeamIds, actor, ct);
-        return (actorViewId == Guid.Empty ? viewIds.FirstOrDefault() : actorViewId, team);
+        // The view is the one the team was found in, so a failure finding the team's name costs only the name.
+        var (actorViewId, actorTeamId) = actorTeams[0];
+        var teamName = await GetTeamNameAsync(actorTeamId, ct);
+        return (actorViewId, new StatementTeam(actorTeamId, teamName, actor, actorTeams.Select(x => x.TeamId).ToArray()));
     }
 
     private Task<Guid[]> GetViewIdsAsync(Guid[] teamIds, CancellationToken ct) =>
@@ -496,7 +504,9 @@ public class XApiService : IXApiService
 
         try
         {
-            return await lookUp(timeout.Token);
+            // Fetching a token for Player API blocks its thread and does not watch the timeout, so the wait is
+            // ended here rather than left to the call.
+            return await Task.Run(() => lookUp(timeout.Token), timeout.Token).WaitAsync(timeout.Token);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -559,14 +569,16 @@ public class XApiService : IXApiService
             }
 
             var (viewId, team) = await ResolveVmActorTeamAsync(vm, actor, ct);
-            var activity = BuildVmActionActivity(vm, action, activityName, actionExtensions, hasConsole);
+            var activity = BuildVmActionActivity(vm, action, activityName, hasConsole);
+            var context = BuildContext(viewId, team);
+            AddExtensions(context, actionExtensions);
 
             var statement = new Statement
             {
                 Actor = actor,
                 Verb = CreateVerb($"https://crucible.sei.cmu.edu/xapi/verbs/{action}", verbDisplay),
                 Target = activity,
-                Context = BuildContext(viewId, team)
+                Context = context
             };
 
             await _queue.EnqueueAsync(new XApiQueuedStatementEntity
@@ -712,14 +724,9 @@ public class XApiService : IXApiService
         VmEntity vm,
         string action,
         string activityName,
-        IReadOnlyDictionary<string, string> actionExtensions,
         bool hasConsole)
     {
         var extensions = BuildVmExtensions(vm);
-        foreach (var extension in actionExtensions.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
-        {
-            extensions[$"https://crucible.sei.cmu.edu/xapi/extensions/{extension.Key}"] = extension.Value;
-        }
 
         var name = new LanguageMap();
         name.Add("en-US", $"{vm.Name ?? vm.Id.ToString()} {activityName}");
@@ -741,8 +748,20 @@ public class XApiService : IXApiService
         };
     }
 
-    private Uri BuildVmConsoleMoreInfo(VmEntity vm) =>
-        BuildMoreInfo(_options.ConsoleUiUrl, $"/vm/{vm.Id}/console");
+    // The address users are given for this Vm, which may be its own or one set for its type. ConsoleUiUrl
+    // stands in for the default, so that leaving it unset leaves the link out.
+    private Uri BuildVmConsoleMoreInfo(VmEntity vm)
+    {
+        var url = vm.GetUrl(new ConsoleUrlOptions
+        {
+            DefaultUrl = _options.ConsoleUiUrl ?? string.Empty,
+            Vsphere = _consoleUrls.Vsphere,
+            Proxmox = _consoleUrls.Proxmox,
+            Guacamole = _consoleUrls.Guacamole
+        });
+
+        return TryGetWebUrl(url, out var consoleUrl) ? consoleUrl : null;
+    }
 
     // An LRS keeps these links permanently, so an unset or relative UI url leaves the link out rather than
     // recording one that opens nothing.
@@ -814,6 +833,22 @@ public class XApiService : IXApiService
         AddTeam(context, team);
 
         return context;
+    }
+
+    // Which snapshot, ISO or network an action used differs from one statement to the next, while the action's
+    // activity is the same one each time, so it goes on the statement for the reason given on AddTeam.
+    private static void AddExtensions(Context context, IReadOnlyDictionary<string, string> extensions)
+    {
+        var values = new JObject();
+        foreach (var extension in extensions.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
+        {
+            values[$"https://crucible.sei.cmu.edu/xapi/extensions/{extension.Key}"] = extension.Value;
+        }
+
+        if (values.HasValues)
+        {
+            context.Extensions = new TinCan.Extensions(values);
+        }
     }
 
     // The actor's team belongs on the statement rather than on the activity definition. The console

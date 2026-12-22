@@ -52,7 +52,7 @@ namespace Player.Vm.Api.Features.Proxmox.Commands
                 var vm = await GetVm(request.Id, [AppSystemPermission.RevertVms], [AppViewPermission.RevertVms], [], cancellationToken,
                     "You do not have permission to revert this vm.");
                 var result = await _proxmoxService.RevertToCurrentSnapshot(vm.ProxmoxVmInfo);
-                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.Revert, cancellationToken);
+                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.Revert, CancellationToken.None);
                 return result;
             }
         }

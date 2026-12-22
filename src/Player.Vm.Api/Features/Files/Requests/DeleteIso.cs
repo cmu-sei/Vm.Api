@@ -30,7 +30,7 @@ namespace Player.Vm.Api.Features.Files.Requests
             var scopeId = await _isoService.ResolveDeleteScopeIdAsync(viewId, scope, teamId, ct);
 
             var result = await _isoService.DeleteAsync(viewId, scopeId, filename, ct);
-            await _xApiService.TrackIsoDeletedAsync(viewId, scope, filename, ct);
+            await _xApiService.TrackIsoDeletedAsync(viewId, scope, filename, CancellationToken.None);
             return result;
         }
     }

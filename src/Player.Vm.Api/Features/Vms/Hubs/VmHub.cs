@@ -190,7 +190,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 user.Name,
                 viewId,
                 teamId,
-                Context.ConnectionAborted);
+                CancellationToken.None);
             var dbUser = await _dbContext.VmUsers
                 .Where(x => x.UserId == userId && x.TeamId == teamId)
                 .FirstOrDefaultAsync();
@@ -211,7 +211,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 userId,
                 user.Name,
                 viewId,
-                Context.ConnectionAborted);
+                CancellationToken.None);
         }
 
         public async Task JoinVm(Guid vmId)
@@ -353,7 +353,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                     activeVirtualMachine.VmId,
                     activeVirtualMachine.TeamIds,
                     Stopwatch.GetElapsedTime(activeVirtualMachine.OpenedTimestamp),
-                    cancellationToken);
+                    CancellationToken.None);
             }
         }
 

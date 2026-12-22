@@ -48,7 +48,7 @@ namespace Player.Vm.Api.Features.Vsphere
                 var vm = await base.GetVm(request.Id, [AppSystemPermission.RevertVms], [AppViewPermission.RevertVms], [], cancellationToken,
                     "You do not have permission to manage snapshots for this vm.");
                 var result = await _vsphereService.DeleteSnapshot(vm.Id, request.SnapshotId);
-                await _xApiService.TrackSnapshotDeletedAsync(vm.Id, request.SnapshotId, cancellationToken);
+                await _xApiService.TrackSnapshotDeletedAsync(vm.Id, request.SnapshotId, CancellationToken.None);
                 return result;
             }
         }

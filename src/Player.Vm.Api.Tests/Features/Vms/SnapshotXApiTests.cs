@@ -2,6 +2,7 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using NSubstitute.ExceptionExtensions;
 using Player.Vm.Api.Domain.Models;
@@ -88,12 +89,13 @@ public class SnapshotXApiTests : DatabaseTestBase
         Assert.Empty(_xApi.ReceivedCalls());
     }
 
+    /// <summary>The snapshot exists by now, so the statement is not tied to a request that may have gone away.</summary>
     private async Task AssertTracked(Guid vmId)
     {
-        await _xApi.Received(1).TrackSnapshotCreatedAsync(vmId, "new", Ct);
-        await _xApi.Received(1).TrackSnapshotDeletedAsync(vmId, "old", Ct);
-        await _xApi.Received(1).TrackSnapshotRevertedAsync(vmId, "clean", Ct);
-        await _xApi.Received(1).TrackPowerOperationAsync(vmId, PowerOperation.Revert, Ct);
+        await _xApi.Received(1).TrackSnapshotCreatedAsync(vmId, "new", CancellationToken.None);
+        await _xApi.Received(1).TrackSnapshotDeletedAsync(vmId, "old", CancellationToken.None);
+        await _xApi.Received(1).TrackSnapshotRevertedAsync(vmId, "clean", CancellationToken.None);
+        await _xApi.Received(1).TrackPowerOperationAsync(vmId, PowerOperation.Revert, CancellationToken.None);
     }
 
     private VmService Vms(IPlayerService players) =>

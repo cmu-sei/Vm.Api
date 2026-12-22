@@ -53,7 +53,7 @@ namespace Player.Vm.Api.Features.Proxmox.Commands
                     request.SnapshotName,
                     request.Description,
                     request.IncludeRam);
-                await _xApiService.TrackSnapshotCreatedAsync(vm.Id, request.SnapshotName, cancellationToken);
+                await _xApiService.TrackSnapshotCreatedAsync(vm.Id, request.SnapshotName, CancellationToken.None);
                 return result;
             }
         }
