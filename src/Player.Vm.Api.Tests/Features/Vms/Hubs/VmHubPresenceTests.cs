@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -416,6 +417,29 @@ public class VmHubPresenceTests : DatabaseTestBase
         Assert.Null(_harness.Recorder.Calls.Last(x => x.Method == VmHubMethods.ActiveVirtualMachine).Arguments[0]);
         Assert.Null(_active.GetActiveVirtualMachineForUser(_harness.UserId));
         await _usageLog.Received(1).CloseVmLogEntry(_harness.UserId, vm.Id, Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// The console tab sets its Vm again whenever it gets focus, so the time reported on close runs from the
+    /// first set and not the last.
+    /// </summary>
+    [Fact]
+    public async Task UnsetActiveVirtualMachine_ReportsTheTimeSinceTheConsoleWasFirstOpened()
+    {
+        var team = Guid.NewGuid();
+        var vm = await VmOn(team);
+        InOneView(Guid.NewGuid(), primaryTeamId: team, visibleTeamIds: [team]);
+
+        await Hub.SetActiveVirtualMachine(vm.Id);
+        _active.GetActiveVirtualMachineForUser(_harness.UserId).OpenedTimestamp -= 60 * Stopwatch.Frequency;
+        await Hub.SetActiveVirtualMachine(vm.Id);
+        await Hub.UnsetActiveVirtualMachine();
+
+        await _xApi.Received(1).TrackConsoleClosedAsync(
+            vm.Id,
+            Arg.Any<IEnumerable<Guid>>(),
+            Arg.Is<TimeSpan>(x => x >= TimeSpan.FromSeconds(60) && x < TimeSpan.FromSeconds(120)),
+            Arg.Any<CancellationToken>());
     }
 
     /// <summary>

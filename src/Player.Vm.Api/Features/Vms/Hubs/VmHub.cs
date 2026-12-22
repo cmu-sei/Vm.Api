@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Player.Vm.Api.Domain.Services;
 using Player.Vm.Api.Infrastructure.Extensions;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using Player.Api.Client;
@@ -351,6 +352,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 await _xApiService.TrackConsoleClosedAsync(
                     activeVirtualMachine.VmId,
                     activeVirtualMachine.TeamIds,
+                    Stopwatch.GetElapsedTime(activeVirtualMachine.OpenedTimestamp),
                     cancellationToken);
             }
         }

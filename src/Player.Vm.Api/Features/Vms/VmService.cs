@@ -58,6 +58,7 @@ namespace Player.Vm.Api.Features.Vms
         private readonly ClaimsPrincipal _user;
         private readonly ConsoleUrlOptions _consoleUrls;
         private readonly INetworkService _networkService;
+        private readonly IXApiService _xApiService;
 
         public VmService(
             VmContext context,
@@ -65,7 +66,8 @@ namespace Player.Vm.Api.Features.Vms
             IViewService viewService,
             IPrincipal user,
             ConsoleUrlOptions consoleUrls,
-            INetworkService networkService)
+            INetworkService networkService,
+            IXApiService xApiService)
         {
             _context = context;
             _playerService = playerService;
@@ -73,6 +75,7 @@ namespace Player.Vm.Api.Features.Vms
             _user = user as ClaimsPrincipal;
             _consoleUrls = consoleUrls;
             _networkService = networkService;
+            _xApiService = xApiService;
         }
 
         public async Task<Vm[]> GetAllAsync(CancellationToken ct)
@@ -408,6 +411,7 @@ namespace Player.Vm.Api.Features.Vms
 
             _context.Vms.Add(vmEntity);
             await SaveRegisteringProxmoxVm(form.ProxmoxVmInfo, ct);
+            await _xApiService.TrackVmCreatedAsync(vmEntity, ct);
 
             return vmEntity.ToVm(_consoleUrls);
         }
@@ -539,6 +543,7 @@ namespace Player.Vm.Api.Features.Vms
 
             _context.Vms.Remove(vmEntity);
             await _context.SaveChangesAsync(ct);
+            await _xApiService.TrackVmDeletedAsync(vmEntity, ct);
 
             return true;
         }

@@ -119,9 +119,9 @@ database-backed classes below are built the same way - `VmHubGroupTests`, `VmHub
 `VmUsageLoggingServiceTests`, `VmSignalRHandlerTests`, `VmTeamSignalRHandlerTests`,
 `CallbackBackgroundServiceTests` and `ProxmoxServiceVmLookupTests` - as are `TaskServiceTests`,
 `ProxmoxTaskServiceTests`, `ProxmoxStateServiceTests`, `ConnectionServiceTests` and `PollLoopSmokeTests`.
-With `EntityEventBroadcastTests`, `XApiServiceTests`, the three handler classes
-`BulkPowerOperationHandlerTests`, `GetVmUsageReportHandlerTests` and `WriteHandlerCancellationTests`,
-and `DatabaseHarnessTests`, that makes twenty in the suite that need a database without needing a host,
+With `EntityEventBroadcastTests`, `XApiServiceTests`, the four handler classes
+`BulkPowerOperationHandlerTests`, `GetVmUsageReportHandlerTests`, `SnapshotXApiTests` and
+`WriteHandlerCancellationTests`, and `DatabaseHarnessTests`, that makes twenty-one in the suite that need a database without needing a host,
 against thirteen that need a host and twenty-eight that need neither. The pollers need one because
 writing `HasPendingTasks` and `PowerState` is most of what they do, and a pass writes through a context of
 its own: a value read any other way could be one the pass never saved.

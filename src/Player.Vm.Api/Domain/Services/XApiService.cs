@@ -22,8 +22,18 @@ namespace Player.Vm.Api.Domain.Services;
 public interface IXApiService
 {
     Task TrackConsoleOpenedAsync(Guid vmId, IEnumerable<Guid> activeTeamIds, CancellationToken ct = default);
-    Task TrackConsoleClosedAsync(Guid vmId, IEnumerable<Guid> activeTeamIds, CancellationToken ct = default);
+    Task TrackConsoleClosedAsync(Guid vmId, IEnumerable<Guid> activeTeamIds, TimeSpan duration, CancellationToken ct = default);
     Task TrackPowerOperationAsync(Guid vmId, PowerOperation operation, CancellationToken ct = default);
+    Task TrackSnapshotRevertedAsync(Guid vmId, string snapshot, CancellationToken ct = default);
+    Task TrackSnapshotCreatedAsync(Guid vmId, string snapshot, CancellationToken ct = default);
+    Task TrackSnapshotDeletedAsync(Guid vmId, string snapshot, CancellationToken ct = default);
+    Task TrackVmCreatedAsync(VmEntity vm, CancellationToken ct = default);
+
+    /// <summary>
+    /// Takes the Vm rather than its id because its row is already gone. Its teams must have been loaded.
+    /// </summary>
+    Task TrackVmDeletedAsync(VmEntity vm, CancellationToken ct = default);
+
     Task TrackIsoMountedAsync(Guid vmId, string iso, CancellationToken ct = default);
     Task TrackIsoUploadedAsync(Guid viewId, string scope, string filename, CancellationToken ct = default);
     Task TrackIsoDeletedAsync(Guid viewId, string scope, string filename, CancellationToken ct = default);
@@ -38,16 +48,23 @@ public class XApiService : IXApiService
     private const string ConsoleOpenedVerbId = "https://crucible.sei.cmu.edu/xapi/verbs/console-opened";
     private const string ConsoleClosedVerbId = "https://crucible.sei.cmu.edu/xapi/verbs/console-closed";
 
+    // These statements are written after the action they describe, while its caller still waits for a
+    // response, so a Player API that is slow to answer may only hold that response up this long.
+    private static readonly TimeSpan PlayerLookupTimeout = TimeSpan.FromSeconds(2);
+
     private readonly VmContext _context;
     private readonly IViewService _viewService;
+    private readonly IPlayerService _playerService;
     private readonly ClaimsPrincipal _user;
     private readonly XApiOptions _options;
     private readonly IXApiQueueService _queue;
     private readonly ILogger<XApiService> _logger;
+    private bool _playerTimedOut;
 
     public XApiService(
         VmContext context,
         IViewService viewService,
+        IPlayerService playerService,
         IPrincipal user,
         XApiOptions options,
         IXApiQueueService queue,
@@ -55,6 +72,7 @@ public class XApiService : IXApiService
     {
         _context = context;
         _viewService = viewService;
+        _playerService = playerService;
         _user = user as ClaimsPrincipal;
         _options = options;
         _queue = queue;
@@ -71,12 +89,12 @@ public class XApiService : IXApiService
 
     public Task TrackConsoleOpenedAsync(Guid vmId, IEnumerable<Guid> activeTeamIds, CancellationToken ct = default)
     {
-        return TrackConsoleLifecycleAsync(vmId, activeTeamIds, ConsoleOpenedVerbId, "opened", "console-opened", ct);
+        return TrackConsoleLifecycleAsync(vmId, activeTeamIds, ConsoleOpenedVerbId, "opened", "console-opened", null, ct);
     }
 
-    public Task TrackConsoleClosedAsync(Guid vmId, IEnumerable<Guid> activeTeamIds, CancellationToken ct = default)
+    public Task TrackConsoleClosedAsync(Guid vmId, IEnumerable<Guid> activeTeamIds, TimeSpan duration, CancellationToken ct = default)
     {
-        return TrackConsoleLifecycleAsync(vmId, activeTeamIds, ConsoleClosedVerbId, "closed", "console-closed", ct);
+        return TrackConsoleLifecycleAsync(vmId, activeTeamIds, ConsoleClosedVerbId, "closed", "console-closed", duration, ct);
     }
 
     private async Task TrackConsoleLifecycleAsync(
@@ -85,11 +103,12 @@ public class XApiService : IXApiService
         string verbId,
         string verbDisplay,
         string verb,
+        TimeSpan? duration,
         CancellationToken ct)
     {
         try
         {
-            await EnqueueConsoleLifecycleAsync(vmId, activeTeamIds, verbId, verbDisplay, verb, ct);
+            await EnqueueConsoleLifecycleAsync(vmId, activeTeamIds, verbId, verbDisplay, verb, duration, ct);
         }
         catch (Exception ex)
         {
@@ -131,6 +150,55 @@ public class XApiService : IXApiService
             {
                 ["power-operation"] = operation.ToString()
             },
+            ct);
+
+    public Task TrackSnapshotRevertedAsync(Guid vmId, string snapshot, CancellationToken ct = default) =>
+        TrackSnapshotActionAsync(vmId, snapshot, "snapshot-reverted", "snapshot reverted", "Snapshot Revert", ct);
+
+    public Task TrackSnapshotCreatedAsync(Guid vmId, string snapshot, CancellationToken ct = default) =>
+        TrackSnapshotActionAsync(vmId, snapshot, "snapshot-created", "snapshot created", "Snapshot Create", ct);
+
+    public Task TrackSnapshotDeletedAsync(Guid vmId, string snapshot, CancellationToken ct = default) =>
+        TrackSnapshotActionAsync(vmId, snapshot, "snapshot-deleted", "snapshot deleted", "Snapshot Delete", ct);
+
+    private Task TrackSnapshotActionAsync(
+        Guid vmId,
+        string snapshot,
+        string action,
+        string verbDisplay,
+        string activityName,
+        CancellationToken ct) =>
+        TrackVmActionAsync(
+            vmId,
+            action,
+            verbDisplay,
+            activityName,
+            new Dictionary<string, string>
+            {
+                ["snapshot"] = snapshot
+            },
+            ct);
+
+    public Task TrackVmCreatedAsync(VmEntity vm, CancellationToken ct = default) =>
+        TrackVmActionAsync(
+            vm.Id,
+            _ => Task.FromResult(vm),
+            "vm-created",
+            "created",
+            "Create",
+            new Dictionary<string, string>(),
+            hasConsole: true,
+            ct);
+
+    public Task TrackVmDeletedAsync(VmEntity vm, CancellationToken ct = default) =>
+        TrackVmActionAsync(
+            vm.Id,
+            _ => Task.FromResult(vm),
+            "vm-deleted",
+            "deleted",
+            "Delete",
+            new Dictionary<string, string>(),
+            hasConsole: false,
             ct);
 
     public Task TrackIsoMountedAsync(Guid vmId, string iso, CancellationToken ct = default) =>
@@ -227,16 +295,23 @@ public class XApiService : IXApiService
                     Type = new Uri("http://activitystrea.ms/schema/1.0/application"),
                     Name = name,
                     Description = description,
+                    MoreInfo = BuildMoreInfo(_options.ConsoleUiUrl, $"/user/{userId}/view/{viewId}/console"),
                     Extensions = new TinCan.Extensions(extensions)
                 }
             };
+
+            // The team being watched, which need not be one the watcher is on, so no member is claimed.
+            // Unfollowing is not told the team, so it carries none.
+            var team = teamId.HasValue
+                ? new StatementTeam(teamId.Value, await GetTeamNameAsync(teamId.Value, ct), Member: null, [])
+                : null;
 
             var statement = new Statement
             {
                 Actor = actor,
                 Verb = CreateVerb($"https://crucible.sei.cmu.edu/xapi/verbs/{action}", verbDisplay),
                 Target = activity,
-                Context = BuildContext(viewId)
+                Context = BuildContext(viewId, team)
             };
 
             await _queue.EnqueueAsync(new XApiQueuedStatementEntity
@@ -259,6 +334,7 @@ public class XApiService : IXApiService
         string verbId,
         string verbDisplay,
         string verb,
+        TimeSpan? duration,
         CancellationToken ct)
     {
         if (!IsConfigured(_options))
@@ -286,19 +362,34 @@ public class XApiService : IXApiService
             .Where(teamId => teamId != Guid.Empty)
             .Distinct()
             .ToArray();
-        var teamIds = activeTeamIdArray.Length > 0
-            ? activeTeamIdArray
-            : vm.VmTeams.Select(team => team.TeamId).ToArray();
-        var viewId = (await _viewService.GetViewIdsForTeams(teamIds, ct)).FirstOrDefault();
-        var activity = BuildConsoleActivity(vm, activeTeamIdArray);
+
+        Guid viewId;
+        StatementTeam team = null;
+
+        if (activeTeamIdArray.Length > 0)
+        {
+            (viewId, team) = await ResolveActorTeamAsync(activeTeamIdArray, actor, ct);
+        }
+        else
+        {
+            viewId = (await GetViewIdsAsync(vm.VmTeams.Select(vmTeam => vmTeam.TeamId).ToArray(), ct)).FirstOrDefault();
+        }
+
+        var activity = BuildConsoleActivity(vm);
 
         var statement = new Statement
         {
             Actor = actor,
             Verb = CreateVerb(verbId, verbDisplay),
             Target = activity,
-            Context = BuildContext(viewId)
+            Context = BuildContext(viewId, team)
         };
+
+        if (duration.HasValue)
+        {
+            // Whole seconds: xAPI does not keep more than hundredths, and none of these are that exact.
+            statement.Result = new Result { Duration = TimeSpan.FromSeconds(Math.Round(duration.Value.TotalSeconds)) };
+        }
 
         await _queue.EnqueueAsync(new XApiQueuedStatementEntity
         {
@@ -309,12 +400,139 @@ public class XApiService : IXApiService
         }, ct);
     }
 
-    private async Task TrackVmActionAsync(
+    // The team named on context.team and the view on registration and contextActivities.parent have to
+    // describe the same team, so they are resolved together. Player API returns no view for a team it
+    // cannot find, and those teams are passed over here rather than silently shifting the view to one team
+    // while context.team names another.
+    private async Task<(Guid ViewId, StatementTeam Team)> ResolveActorTeamAsync(
+        IReadOnlyList<Guid> activeTeamIds,
+        Agent actor,
+        CancellationToken ct)
+    {
+        foreach (var teamId in activeTeamIds)
+        {
+            var teamInfo = await GetTeamInfoAsync(teamId, ct);
+
+            if (teamInfo?.ViewId is not null)
+            {
+                return (teamInfo.ViewId.Value, new StatementTeam(teamId, teamInfo.TeamName, actor, activeTeamIds));
+            }
+        }
+
+        // No team resolved to a view, so there is nothing to register against. Name the first team anyway:
+        // the actor was working as it whether or not Player API can place it.
+        return (Guid.Empty, new StatementTeam(activeTeamIds[0], null, actor, activeTeamIds));
+    }
+
+    // The teams the actor is working as when they act on a Vm: their primary team in each of the Vm's views
+    // where they can see one of the Vm's teams. VmHub.SetActiveVirtualMachine applies the same rule, so a
+    // console session and the actions taken during it name the same team. The Vm's own teams are not used
+    // directly, because the actor may be on none of them.
+    private async Task<(Guid ViewId, StatementTeam Team)> ResolveVmActorTeamAsync(
+        VmEntity vm,
+        Agent actor,
+        CancellationToken ct)
+    {
+        var vmTeamIds = vm.VmTeams.Select(vmTeam => vmTeam.TeamId).ToArray();
+        var viewIds = await GetViewIdsAsync(vmTeamIds, ct);
+
+        var actorTeamIds = await LookUpInPlayerAsync<Guid[]>(async token =>
+        {
+            var primaryTeamIds = new List<Guid>();
+
+            foreach (var viewId in viewIds)
+            {
+                var visibility = await _playerService.GetVisibilityContextAsync(viewId, token);
+
+                if (visibility.PrimaryTeamId.HasValue && vmTeamIds.Any(visibility.TeamIds.Contains))
+                {
+                    primaryTeamIds.Add(visibility.PrimaryTeamId.Value);
+                }
+            }
+
+            return primaryTeamIds.ToArray();
+        }, [], ct);
+
+        if (actorTeamIds.Length == 0)
+        {
+            return (viewIds.FirstOrDefault(), null);
+        }
+
+        var (actorViewId, team) = await ResolveActorTeamAsync(actorTeamIds, actor, ct);
+        return (actorViewId == Guid.Empty ? viewIds.FirstOrDefault() : actorViewId, team);
+    }
+
+    private Task<Guid[]> GetViewIdsAsync(Guid[] teamIds, CancellationToken ct) =>
+        LookUpInPlayerAsync(token => _viewService.GetViewIdsForTeams(teamIds, token), [], ct);
+
+    // One team per call: GetInfoForTeams carries no team id on its results and drops teams that share a
+    // view, so a batch call cannot say which name belongs to which team. The results are cached.
+    private Task<TeamInfo> GetTeamInfoAsync(Guid teamId, CancellationToken ct) =>
+        LookUpInPlayerAsync(
+            async token => (await _viewService.GetInfoForTeams([teamId], token)).FirstOrDefault(),
+            null,
+            ct);
+
+    private async Task<string> GetTeamNameAsync(Guid teamId, CancellationToken ct) =>
+        (await GetTeamInfoAsync(teamId, ct))?.TeamName;
+
+    /// <summary>
+    /// Asks Player API for something a statement is better with but does not need. A failure costs the
+    /// statement that detail rather than the statement. After one timeout nothing more is asked for the rest
+    /// of the request, so a bulk operation waits once rather than once per Vm.
+    /// </summary>
+    private async Task<T> LookUpInPlayerAsync<T>(
+        Func<CancellationToken, Task<T>> lookUp,
+        T fallback,
+        CancellationToken ct)
+    {
+        if (_playerTimedOut)
+        {
+            return fallback;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(PlayerLookupTimeout);
+
+        try
+        {
+            return await lookUp(timeout.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _playerTimedOut = timeout.IsCancellationRequested;
+            _logger.LogWarning(ex, "Could not look up team or view details in Player API for an xAPI statement.");
+            return fallback;
+        }
+    }
+
+    private Task TrackVmActionAsync(
         Guid vmId,
         string action,
         string verbDisplay,
         string activityName,
         IReadOnlyDictionary<string, string> actionExtensions,
+        CancellationToken ct) =>
+        TrackVmActionAsync(
+            vmId,
+            token => _context.Vms
+                .Include(item => item.VmTeams)
+                .SingleOrDefaultAsync(item => item.Id == vmId, token),
+            action,
+            verbDisplay,
+            activityName,
+            actionExtensions,
+            hasConsole: true,
+            ct);
+
+    private async Task TrackVmActionAsync(
+        Guid vmId,
+        Func<CancellationToken, Task<VmEntity>> getVm,
+        string action,
+        string verbDisplay,
+        string activityName,
+        IReadOnlyDictionary<string, string> actionExtensions,
+        bool hasConsole,
         CancellationToken ct)
     {
         try
@@ -333,25 +551,22 @@ public class XApiService : IXApiService
                 return;
             }
 
-            var vm = await _context.Vms
-                .Include(item => item.VmTeams)
-                .SingleOrDefaultAsync(item => item.Id == vmId, ct);
+            var vm = await getVm(ct);
             if (vm is null)
             {
                 _logger.LogWarning("Skipping xAPI VM action {Action} because VM {VmId} was not found.", action, vmId);
                 return;
             }
 
-            var teamIds = vm.VmTeams.Select(team => team.TeamId).ToArray();
-            var viewId = (await _viewService.GetViewIdsForTeams(teamIds, ct)).FirstOrDefault();
-            var activity = BuildVmActionActivity(vm, action, activityName, actionExtensions);
+            var (viewId, team) = await ResolveVmActorTeamAsync(vm, actor, ct);
+            var activity = BuildVmActionActivity(vm, action, activityName, actionExtensions, hasConsole);
 
             var statement = new Statement
             {
                 Actor = actor,
                 Verb = CreateVerb($"https://crucible.sei.cmu.edu/xapi/verbs/{action}", verbDisplay),
                 Target = activity,
-                Context = BuildContext(viewId)
+                Context = BuildContext(viewId, team)
             };
 
             await _queue.EnqueueAsync(new XApiQueuedStatementEntity
@@ -396,7 +611,8 @@ public class XApiService : IXApiService
             name.Add("en-US", filename);
 
             var description = new LanguageMap();
-            description.Add("en-US", $"ISO {action} by Player VM API.");
+            // The same for every action, because uploading and deleting a file name one activity.
+            description.Add("en-US", "ISO file in a Player view.");
 
             var extensions = new JObject
             {
@@ -410,16 +626,23 @@ public class XApiService : IXApiService
                     Type = new Uri("http://id.tincanapi.com/activitytype/file"),
                     Name = name,
                     Description = description,
+                    MoreInfo = BuildMoreInfo(_options.VmUiUrl, $"/views/{viewId}"),
                     Extensions = new TinCan.Extensions(extensions)
                 }
             };
+
+            var primaryTeam = await LookUpInPlayerAsync(
+                token => _playerService.GetPrimaryTeamByViewIdAsync(viewId, token), null, ct);
+            var team = primaryTeam is null
+                ? null
+                : new StatementTeam(primaryTeam.Id, primaryTeam.Name, actor, []);
 
             var statement = new Statement
             {
                 Actor = actor,
                 Verb = CreateVerb($"https://crucible.sei.cmu.edu/xapi/verbs/{action}", verbDisplay),
                 Target = activity,
-                Context = BuildContext(viewId)
+                Context = BuildContext(viewId, team)
             };
 
             await _queue.EnqueueAsync(new XApiQueuedStatementEntity
@@ -461,15 +684,9 @@ public class XApiService : IXApiService
         };
     }
 
-    private Activity BuildConsoleActivity(VmEntity vm, IReadOnlyCollection<Guid> activeTeamIds)
+    private Activity BuildConsoleActivity(VmEntity vm)
     {
         var extensions = BuildVmExtensions(vm);
-
-        if (activeTeamIds.Count > 0)
-        {
-            extensions["https://crucible.sei.cmu.edu/xapi/extensions/active-team-ids"] =
-                string.Join(",", activeTeamIds);
-        }
 
         var name = new LanguageMap();
         name.Add("en-US", $"{vm.Name ?? vm.Id.ToString()} Console");
@@ -485,6 +702,7 @@ public class XApiService : IXApiService
                 Type = new Uri("http://activitystrea.ms/schema/1.0/application"),
                 Name = name,
                 Description = description,
+                MoreInfo = BuildVmConsoleMoreInfo(vm),
                 Extensions = new TinCan.Extensions(extensions)
             }
         };
@@ -494,7 +712,8 @@ public class XApiService : IXApiService
         VmEntity vm,
         string action,
         string activityName,
-        IReadOnlyDictionary<string, string> actionExtensions)
+        IReadOnlyDictionary<string, string> actionExtensions,
+        bool hasConsole)
     {
         var extensions = BuildVmExtensions(vm);
         foreach (var extension in actionExtensions.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
@@ -506,7 +725,7 @@ public class XApiService : IXApiService
         name.Add("en-US", $"{vm.Name ?? vm.Id.ToString()} {activityName}");
 
         var description = new LanguageMap();
-        description.Add("en-US", $"Virtual machine {action} action was accepted by Player VM API.");
+        description.Add("en-US", $"Virtual machine {activityName} action was accepted by Player VM API.");
 
         return new Activity
         {
@@ -516,10 +735,24 @@ public class XApiService : IXApiService
                 Type = new Uri("http://adlnet.gov/expapi/activities/simulation"),
                 Name = name,
                 Description = description,
+                MoreInfo = hasConsole ? BuildVmConsoleMoreInfo(vm) : null,
                 Extensions = new TinCan.Extensions(extensions)
             }
         };
     }
+
+    private Uri BuildVmConsoleMoreInfo(VmEntity vm) =>
+        BuildMoreInfo(_options.ConsoleUiUrl, $"/vm/{vm.Id}/console");
+
+    // An LRS keeps these links permanently, so an unset or relative UI url leaves the link out rather than
+    // recording one that opens nothing.
+    private static Uri BuildMoreInfo(string uiUrl, string path) =>
+        TryGetWebUrl(uiUrl, out _) ? new Uri(uiUrl.TrimEnd('/') + path) : null;
+
+    // The scheme is checked because "/some/path" is an absolute file URL on Linux.
+    private static bool TryGetWebUrl(string value, out Uri url) =>
+        Uri.TryCreate(value, UriKind.Absolute, out url) &&
+        (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
 
     private static JObject BuildVmExtensions(VmEntity vm)
     {
@@ -528,7 +761,9 @@ public class XApiService : IXApiService
             ["https://crucible.sei.cmu.edu/xapi/extensions/vm-id"] = vm.Id.ToString(),
             ["https://crucible.sei.cmu.edu/xapi/extensions/vm-type"] = vm.Type.ToString(),
             ["https://crucible.sei.cmu.edu/xapi/extensions/team-ids"] =
-                string.Join(",", vm.VmTeams.Select(team => team.TeamId))
+                // The teams the Vm is shared with, the same for every actor. Sorted because this is part of the
+                // activity definition, which should not vary with the order the database returned the rows.
+                string.Join(",", vm.VmTeams.Select(team => team.TeamId).Order())
         };
 
         if (!string.IsNullOrWhiteSpace(vm.Name))
@@ -545,7 +780,7 @@ public class XApiService : IXApiService
         return extensions;
     }
 
-    private Context BuildContext(Guid viewId)
+    private Context BuildContext(Guid viewId, StatementTeam team)
     {
         var context = new Context
         {
@@ -576,8 +811,59 @@ public class XApiService : IXApiService
             ];
         }
 
+        AddTeam(context, team);
+
         return context;
     }
+
+    // The actor's team belongs on the statement rather than on the activity definition. The console
+    // activity id is the same for every user of a Vm, and an LRS may keep the definition it received most
+    // recently, so per actor data written there is whatever the last participant sent.
+    private void AddTeam(Context context, StatementTeam team)
+    {
+        if (team is null || !TryGetTeamHomePage(_options, out var homePage))
+        {
+            return;
+        }
+
+        context.Team = new Group
+        {
+            Name = team.Name,
+            Account = new AgentAccount
+            {
+                HomePage = homePage,
+                Name = team.Id.ToString()
+            },
+            Member = team.Member is null ? [] : [team.Member]
+        };
+
+        // A user can be active on more than one team when the Vm is shared across views they belong to.
+        // context.team can only name one of them, so the full set goes in "other".
+        if (team.ActiveTeamIds.Count > 1)
+        {
+            context.ContextActivities.Other = team.ActiveTeamIds
+                .Select(teamId => new Activity
+                {
+                    Id = $"{_options.PlayerApiUrl.TrimEnd('/')}/teams/{teamId}"
+                })
+                .ToList();
+        }
+    }
+
+    /// <summary>
+    /// The home page of a team's account. It has to be the value Player API sends, or the LRS holds one team
+    /// as two accounts and team rollups split between the two applications. Callers that run per statement
+    /// stay quiet when it is missing; <see cref="XApiBackgroundService"/> reports it once instead.
+    /// </summary>
+    public static bool TryGetTeamHomePage(XApiOptions options, out Uri homePage) =>
+        TryGetWebUrl(options.PlayerUiUrl, out homePage);
+
+    /// <summary>The team a statement names on context.team.</summary>
+    /// <param name="Id">The team's id in Player.</param>
+    /// <param name="Name">Null when Player API could not be asked.</param>
+    /// <param name="Member">The actor when they are on the team; null when the team is someone else's.</param>
+    /// <param name="ActiveTeamIds">Every team the actor is working as, when that is more than this one.</param>
+    private sealed record StatementTeam(Guid Id, string Name, Agent Member, IReadOnlyCollection<Guid> ActiveTeamIds);
 
     private static Verb CreateVerb(string id, string display)
     {

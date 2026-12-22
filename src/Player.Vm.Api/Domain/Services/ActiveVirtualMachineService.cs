@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing.Text;
 using System.Linq;
 using System.Threading;
@@ -54,6 +55,12 @@ namespace Player.Vm.Api.Domain.Services
 
             var activeVmId = _activeVirtualMachines.AddOrUpdate(userId, activeVm, (userId, v) =>
             {
+                // The console tab reports its Vm again whenever it gets focus. That is the same session.
+                if (v.Equals(activeVm))
+                {
+                    activeVm.OpenedTimestamp = v.OpenedTimestamp;
+                }
+
                 return activeVm;
             }).VmId;
 
@@ -68,7 +75,10 @@ namespace Player.Vm.Api.Domain.Services
             // This avoids unsetting when a background tab gets closed/disconnected
             if (_activeVirtualMachines.TryGetValue(userId, out ActiveVirtualMachine currentVm))
             {
-                var activeVm = new ActiveVirtualMachine(currentVm.VmId, connectionId, currentVm.TeamIds, username);
+                var activeVm = new ActiveVirtualMachine(currentVm.VmId, connectionId, currentVm.TeamIds, username)
+                {
+                    OpenedTimestamp = currentVm.OpenedTimestamp
+                };
                 var entry = new KeyValuePair<Guid, ActiveVirtualMachine>(userId, activeVm);
                 var collection = (ICollection<KeyValuePair<Guid, ActiveVirtualMachine>>)_activeVirtualMachines;
 
@@ -203,6 +213,11 @@ namespace Player.Vm.Api.Domain.Services
         /// </summary>
         public IEnumerable<Guid> TeamIds { get; set; }
         public string Username { get; set; }
+
+        /// <summary>
+        /// When the console was opened, as a <see cref="Stopwatch"/> timestamp
+        /// </summary>
+        public long OpenedTimestamp { get; set; } = Stopwatch.GetTimestamp();
 
         public ActiveVirtualMachine(Guid vmId, string connectionId, IEnumerable<Guid> teamIds, string username)
         {
