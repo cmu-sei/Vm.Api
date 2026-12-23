@@ -320,6 +320,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
 
         private async Task UnsetActiveVirtualMachineInternal()
         {
+            var closedAt = Stopwatch.GetTimestamp(); // before the cleanup below, which is not time the console was open
             var cancellationToken = CancellationToken.None; // still update other users if this connection disconnects
             var userId = Context.User.GetId();
             var activeVirtualMachine = await _activeVirtualMachineService.UnsetActiveVirtualMachineForUser(userId, Context.User.GetName(), Context.ConnectionId, Context.ConnectionAborted);
@@ -352,7 +353,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 await _xApiService.TrackConsoleClosedAsync(
                     activeVirtualMachine.VmId,
                     activeVirtualMachine.TeamIds,
-                    Stopwatch.GetElapsedTime(activeVirtualMachine.OpenedTimestamp),
+                    Stopwatch.GetElapsedTime(activeVirtualMachine.OpenedTimestamp, closedAt),
                     CancellationToken.None);
             }
         }

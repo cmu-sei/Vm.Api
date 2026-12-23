@@ -442,6 +442,26 @@ public class VmHubPresenceTests : DatabaseTestBase
             Arg.Any<CancellationToken>());
     }
 
+    /// <summary>The console closed when the user went, not when the hub had finished telling everyone else.</summary>
+    [Fact]
+    public async Task UnsetActiveVirtualMachine_DoesNotCountItsOwnCleanupInTheReportedTime()
+    {
+        var team = Guid.NewGuid();
+        var vm = await VmOn(team);
+        InOneView(Guid.NewGuid(), primaryTeamId: team, visibleTeamIds: [team]);
+        _usageLog.CloseVmLogEntry(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+
+        await Hub.SetActiveVirtualMachine(vm.Id);
+        await Hub.UnsetActiveVirtualMachine();
+
+        await _xApi.Received(1).TrackConsoleClosedAsync(
+            vm.Id,
+            Arg.Any<IEnumerable<Guid>>(),
+            Arg.Is<TimeSpan>(x => x < TimeSpan.FromSeconds(2)),
+            Arg.Any<CancellationToken>());
+    }
+
     /// <summary>
     /// The unset only fires for the connection that set the presence. A second tab of the same user
     /// closing must not clear the console the first one still has open, which is what the connection id
