@@ -65,7 +65,7 @@ public class BulkPowerOperationHandlerTests(DatabaseFixture fixture) : DatabaseT
         var players = _player.Service;
         var vmService = new VmService(
             context, players, _player.Views, _player.User, TestConsoleUrls.Options,
-            new NetworkService(context, players));
+            new NetworkService(context, players), Substitute.For<IXApiService>());
 
         var handler = new BulkPowerOperation.Handler(
             _vsphere, Substitute.For<IProxmoxService>(), players, context, vmService, Substitute.For<IXApiService>());

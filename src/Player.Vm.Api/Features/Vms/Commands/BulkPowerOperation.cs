@@ -170,7 +170,7 @@ namespace Player.Vm.Api.Features.Vms
                              !errorsDict.TryGetValue(id, out var error) ||
                              string.IsNullOrWhiteSpace(error)))
                 {
-                    await _xApiService.TrackPowerOperationAsync(vmId, request.Operation, cancellationToken);
+                    await _xApiService.TrackPowerOperationAsync(vmId, request.Operation, CancellationToken.None);
                 }
 
                 return new Response

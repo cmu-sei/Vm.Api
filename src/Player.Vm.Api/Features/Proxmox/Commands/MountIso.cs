@@ -73,7 +73,7 @@ public class MountIso
                 vm.Id, VmType.Proxmox, vm.VmTeams.Select(x => x.TeamId), request.Iso, cancellationToken);
 
             await _proxmoxService.MountIso(vm.ProxmoxVmInfo, iso, cancellationToken);
-            await _xApiService.TrackIsoMountedAsync(vm.Id, iso, cancellationToken);
+            await _xApiService.TrackIsoMountedAsync(vm.Id, iso, CancellationToken.None);
 
             var permissions = await _networkService.GetPermissions(vm, cancellationToken);
             return await _networkService.ToResponse(vm, permissions, cancellationToken);

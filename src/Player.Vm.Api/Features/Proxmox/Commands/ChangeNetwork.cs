@@ -74,7 +74,7 @@ public class ChangeNetwork
                 vm.Id,
                 request.Adapter,
                 request.Network,
-                cancellationToken);
+                CancellationToken.None);
 
             return await _networkService.ToResponse(vm, permissions, cancellationToken);
         }

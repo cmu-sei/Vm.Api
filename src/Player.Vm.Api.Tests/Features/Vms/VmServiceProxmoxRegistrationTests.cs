@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Player.Vm.Api.Domain.Models;
+using Player.Vm.Api.Domain.Services;
 using Player.Vm.Api.Features.Networks;
 using Player.Vm.Api.Features.Vms;
 using Player.Vm.Api.Infrastructure.Exceptions;
@@ -30,7 +31,7 @@ public class VmServiceProxmoxRegistrationTests(DatabaseFixture fixture) : Databa
     private readonly PlayerHarness _player = new(Caller, TestContext.Current.CancellationToken, Principal(Caller));
 
     private VmService Service =>
-        new(Db, _player.Service, _player.Views, Principal(Caller), TestConsoleUrls.Options, Substitute.For<INetworkService>());
+        new(Db, _player.Service, _player.Views, Principal(Caller), TestConsoleUrls.Options, Substitute.For<INetworkService>(), Substitute.For<IXApiService>());
 
     public override async ValueTask InitializeAsync()
     {

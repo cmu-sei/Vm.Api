@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Player.Vm.Api.Domain.Services;
 using Player.Vm.Api.Infrastructure.Extensions;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using Player.Api.Client;
@@ -189,7 +190,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 user.Name,
                 viewId,
                 teamId,
-                Context.ConnectionAborted);
+                CancellationToken.None);
             var dbUser = await _dbContext.VmUsers
                 .Where(x => x.UserId == userId && x.TeamId == teamId)
                 .FirstOrDefaultAsync();
@@ -210,7 +211,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 userId,
                 user.Name,
                 viewId,
-                Context.ConnectionAborted);
+                CancellationToken.None);
         }
 
         public async Task JoinVm(Guid vmId)
@@ -319,6 +320,7 @@ namespace Player.Vm.Api.Features.Vms.Hubs
 
         private async Task UnsetActiveVirtualMachineInternal()
         {
+            var closedAt = Stopwatch.GetTimestamp(); // before the cleanup below, which is not time the console was open
             var cancellationToken = CancellationToken.None; // still update other users if this connection disconnects
             var userId = Context.User.GetId();
             var activeVirtualMachine = await _activeVirtualMachineService.UnsetActiveVirtualMachineForUser(userId, Context.User.GetName(), Context.ConnectionId, Context.ConnectionAborted);
@@ -351,7 +353,8 @@ namespace Player.Vm.Api.Features.Vms.Hubs
                 await _xApiService.TrackConsoleClosedAsync(
                     activeVirtualMachine.VmId,
                     activeVirtualMachine.TeamIds,
-                    cancellationToken);
+                    Stopwatch.GetElapsedTime(activeVirtualMachine.OpenedTimestamp, closedAt),
+                    CancellationToken.None);
             }
         }
 

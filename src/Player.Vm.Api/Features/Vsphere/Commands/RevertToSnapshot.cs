@@ -30,22 +30,26 @@ namespace Player.Vm.Api.Features.Vsphere
         public class Handler : BaseHandler, IRequestHandler<Command>
         {
             private readonly IVsphereService _vsphereService;
+            private readonly IXApiService _xApiService;
 
             public Handler(
                 IVsphereService vsphereService,
                 IVmService vmService,
                 IPlayerService playerService,
                 IPrincipal principal,
-                IViewService viewService) :
+                IViewService viewService,
+                IXApiService xApiService) :
                 base(vsphereService, playerService, principal, vmService, viewService)
             {
                 _vsphereService = vsphereService;
+                _xApiService = xApiService;
             }
 
             public async Task Handle(Command request, CancellationToken cancellationToken)
             {
                 var vm = await base.GetVm(request.Id, [AppSystemPermission.RevertVms], [AppViewPermission.RevertVms], [], cancellationToken, "You do not have permission to revert this vm.");
                 await _vsphereService.RevertToSnapshot(vm.Id, request.SnapshotId);
+                await _xApiService.TrackSnapshotRevertedAsync(vm.Id, request.SnapshotId, CancellationToken.None);
             }
         }
     }

@@ -28,23 +28,28 @@ namespace Player.Vm.Api.Features.Vsphere
         public class Handler : BaseHandler, IRequestHandler<Command, string>
         {
             private readonly IVsphereService _vsphereService;
+            private readonly IXApiService _xApiService;
 
             public Handler(
                 IVsphereService vsphereService,
                 IVmService vmService,
                 IPlayerService playerService,
                 IPrincipal principal,
-                IViewService viewService) :
+                IViewService viewService,
+                IXApiService xApiService) :
                 base(vsphereService, playerService, principal, vmService, viewService)
             {
                 _vsphereService = vsphereService;
+                _xApiService = xApiService;
             }
 
             public async Task<string> Handle(Command request, CancellationToken cancellationToken)
             {
                 var vm = await base.GetVm(request.Id, [AppSystemPermission.RevertVms], [AppViewPermission.RevertVms], [], cancellationToken,
                     "You do not have permission to manage snapshots for this vm.");
-                return await _vsphereService.DeleteSnapshot(vm.Id, request.SnapshotId);
+                var result = await _vsphereService.DeleteSnapshot(vm.Id, request.SnapshotId);
+                await _xApiService.TrackSnapshotDeletedAsync(vm.Id, request.SnapshotId, CancellationToken.None);
+                return result;
             }
         }
     }

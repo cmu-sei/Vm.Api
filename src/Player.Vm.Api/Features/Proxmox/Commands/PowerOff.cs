@@ -46,7 +46,7 @@ namespace Player.Vm.Api.Features.Proxmox.Commands
             {
                 var vm = await GetVmForEditing(request.Id, cancellationToken);
                 var result = await _proxmoxService.PowerOffVm(vm.ProxmoxVmInfo);
-                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.PowerOff, cancellationToken);
+                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.PowerOff, CancellationToken.None);
                 return result;
             }
         }

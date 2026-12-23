@@ -49,7 +49,7 @@ namespace Player.Vm.Api.Features.Vsphere
                 var vm = await base.GetVmForEditing(request.Id, cancellationToken);
 
                 var result = await _vsphereService.RebootVm(vm.Id);
-                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.Reboot, cancellationToken);
+                await _xApiService.TrackPowerOperationAsync(vm.Id, PowerOperation.Reboot, CancellationToken.None);
                 return result;
             }
         }
